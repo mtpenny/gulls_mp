@@ -1,6 +1,11 @@
 #include <cmath>
 #include <vector>
 #include <iostream>
+#include <fstream>
+#include <string>
+
+#include <gsl/gsl_errno.h>
+#include <gsl/gsl_spline.h>
 
 #include "ephem.h"
 #include "constants.h"
@@ -21,6 +26,72 @@ void orbitalElements::blank()
   b=0; c=0; s=0; f=0;
 
   //storerad();
+}
+
+void orbitalElements::interpolated(string filename)
+{
+  string line;
+  vector<double> data;
+
+  bool horizons_fmt=false;
+  interpolated=true;
+
+  string ignore = 
+    string("ABCDFGHIJKLMNOPQRSTUVWXYZabcdfghijklmnopqrstuvwxyz*:;=()[]{}#");
+
+  
+  ifstream infile(filename.c_str());
+  if(!infile)
+    {
+      cerr << "Error: In ephem.cpp, could not open orbital data file (" << filename << ")" << endl;
+      exit(1);
+    }
+  
+  while(!infile.eof())
+    {
+      getline(infile,line);
+
+      if(line.compare(string("$$SOE"))==0)
+	{
+	  horizons_fmt=true;
+	}
+
+      if(line.find_first_of(ignore)==line.npos)
+	{
+	  if(horizons_fmt)
+	    {
+	      split(line,data,',');
+
+	      if(data.size()>=5)
+		{
+		  bjd.push_back(data[0]);
+		  xecl.push_back(data[2]);
+		  yecl.push_back(data[3]);
+		  zecl.push_back(data[4]);
+		}
+
+	    }
+	  else
+	    {
+
+	      split(line,data);
+
+	      if(data.size()>=4)
+		{
+		  bjd.push_back(data[0]);
+		  xecl.push_back(data[1]);
+		  yecl.push_back(data[2]);
+		  zecl.push_back(data[3]);
+		}
+	    }
+	} //end if horizons_fmt else
+    }
+
+  //Spin up the interpolator
+
+  
+
+  
 }
 
 void orbitalElements::earthmoonbary()
@@ -257,11 +328,20 @@ void orbitalElements::eqcoords()
 
 void orbitalElements::compute()
 {
-  meananomaly();
-  eccentricanomaly();
-  heliocoords();
-  eclcoords();
-  eqcoords();
+  if(!interpolated)
+    {
+      meananomaly();
+      eccentricanomaly();
+      heliocoords();
+      eclcoords();
+      eqcoords();
+    }
+  else
+    {
+      heliocoords_interp();
+      eclcoords();
+      eqcoords();
+    }
 }
 
 void orbitalElements::perturb(double t, vector<orbitalElements*> perturbers)

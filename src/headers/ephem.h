@@ -20,6 +20,8 @@ class orbitalElements
   //numerical accuracy required for solution of Kepler's equation
   static constexpr double tol = 1.0e-6; //
 
+  bool interpolated; //Whether the ephemeris will be computed from a timeseries file or from orbital elements
+
   //orbital elements and their time derivatives (in per year)
   //present value, value at epoch, rate of change
   //values will be stored in degrees, regardless of input
@@ -39,6 +41,10 @@ class orbitalElements
   double M; //mean anomaly
   double E; //eccentric anomaly
 
+  vector<double> bjd, xecl, yecl, zecl; //holder for orbital data for interpolation
+
+  void interpolated(string filename);
+  
   void storerad()
   {
     I0 *= d2r; dI *= d2r;
