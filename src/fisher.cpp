@@ -6,6 +6,7 @@
 #include <cmath>
 #include <vector>
 #include <limits>
+#include <algorithm>
 #include <gsl/gsl_deriv.h>
 
 #include "lightcurveGenerator.h"
@@ -30,26 +31,24 @@ struct DerivContext {
     obsfilekeywords* World;
 };
 
-// Flag the event as failed when VBM recorded an error (timeout or failed
-// calculation), using the same fields and codes as handle_vbm_api_error in the
-// lightcurve generators, so gulls discards and logs it instead of writing NaN
-// derivatives. Only the first error per event is kept.
+// Record a VBM error (timeout or failed calculation) raised while computing the
+// Fisher derivatives. Only detected events reach the Fisher step, so the event
+// is kept as a detection: the caller writes NaN for its Fisher errors and
+// derivatives rather than discarding it, which would turn a detection into a
+// non-detection. lcerror, detected and outputthis are left untouched. Only the
+// first error per event is kept.
 static bool record_vbm_error(event* Event, filekeywords* Paramfile)
 {
   VBMicrolensing* vbm = Event->vbm;
   if (!vbm->HasLastError())
     return false;
 
-  if (!Event->lcerror)
+  if (Event->vbm_error_message.empty())
     {
       const VBMicrolensing::LastError& err = vbm->GetLastError();
       Event->vbm_error_category = static_cast<int>(err.category);
       Event->vbm_error_source = err.where;
       Event->vbm_error_message = err.message;
-      Event->lcerror = (err.category == VBMTimeoutError::TimeoutCategory::Unknown) ? LCGEN_VBM_ERR : LCGEN_TIMEOUT_ERR;
-      Event->detected = 0;
-      Event->deterror = 0;
-      Event->outputthis = 0;
       if (Paramfile->verbosity >= 1)
         {
           cout << "VBM error in BinaryMag2 (fisher): " << err.message << endl;
@@ -59,6 +58,12 @@ static bool record_vbm_error(event* Event, filekeywords* Paramfile)
     }
   vbm->ClearLastError();
   return true;
+}
+
+// Mark every derivative as not computed.
+static void fill_dF_nan(event* Event)
+{
+  std::fill(Event->dF.begin(), Event->dF.end(), std::numeric_limits<double>::quiet_NaN());
 }
 
 // GSL derivative wrapper using context struct
@@ -213,7 +218,7 @@ void fisherMatrix(filekeywords* Paramfile, event* Event,
 	  ctx.idx = idx;
 	  double result = 0.0, abserr = 0.0;
 	  gsl_deriv_central(&F, 0.0, step[param], &result, &abserr);
-	  if (Event->lcerror) return;  // VBM error: the caller discards the event
+	  if (!Event->vbm_error_message.empty()) { fill_dF_nan(Event); return; }  // VBM error: no usable derivatives
 	  int obsidx = Event->obsidx[idx];
 	  double fs = Event->fs[obsidx];
 	  double snr = fabs(result) / (abserr + 1e-12);
@@ -280,7 +285,7 @@ void fisherMatrix(filekeywords* Paramfile, event* Event,
       // Fisher flux terms use its fixed projected lens geometry. Event->Atrue
       // may instead contain the general generator's live orbital motion.
       const double amp = deriv_wrapper(0.0, &ctx);
-      if (Event->lcerror) return;  // VBM error: the caller discards the event
+      if (!Event->vbm_error_message.empty()) { fill_dF_nan(Event); return; }  // VBM error: no usable derivatives
       Event->dF[base] = 1.0 + Event->fs[obsidx] * (amp - 1.0);
       Event->dF[base + Event->nepochs] = amp - 1.0;
     }

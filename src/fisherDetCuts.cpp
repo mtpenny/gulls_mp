@@ -6,6 +6,7 @@
 #include <gsl/gsl_matrix.h>
 
 #include<iostream>
+#include<limits>
 
 #define DEBUGVAR 1
 
@@ -39,6 +40,14 @@ void detectionCuts(struct filekeywords* Paramfile, struct event *Event, struct o
 
   //dont bother if there was an error generating the lightcurve
   if(Event->lcerror) return;
+
+  // The event struct is reused between events. Reset the derivatives to NaN
+  // so events that never reach fisherMatrix (non-detections) write NaN in the
+  // .lc dF columns instead of the previous detected event's values.
+  {
+    const int ntot = nfixpar + 2*Paramfile->numobservatories;
+    Event->dF.assign(size_t(ntot) * Event->nepochs, std::numeric_limits<double>::quiet_NaN());
+  }
 
   //Determine if an event is detected 
 
@@ -153,9 +162,21 @@ void detectionCuts(struct filekeywords* Paramfile, struct event *Event, struct o
 	  Event->pllx[obsidx].compute_tushifts();
 	}
 
-      // fisherMatrix stops at the first VBM error and sets lcerror; gulls then
-      // discards the event, as for a VBM error in the lightcurve generator.
-      if(Event->lcerror) return;
+      // fisherMatrix stops at the first VBM error, records it in
+      // vbm_error_message and sets every derivative to NaN. detectionCuts only
+      // runs after a successful lightcurve, so the message was empty before.
+      // Keep the detection and write NaN Fisher errors; gulls logs the reason.
+      if(!Event->vbm_error_message.empty())
+	{
+	  for(obsgroup=0; obsgroup<int(Event->obsgroups.size()); obsgroup++)
+	    {
+	      int nobs = int(Event->obsgroups[obsgroup].size());
+	      int nparams = nfixpar + 2*nobs;
+	      for(int i=0;i<nparams;i++)
+		Event->data.push_back(std::numeric_limits<double>::quiet_NaN());
+	    }
+	  return;
+	}
 
       
 

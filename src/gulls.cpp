@@ -495,14 +495,15 @@ int main(int argc, char *argv[]){                   /* BEGIN MAIN */
 
           // gullsFish calls VBM again in detectionCuts (Fisher derivatives).
           // detectionCuts only runs when the lightcurve succeeded, so any VBM
-          // error here is new: log why the event is discarded, or stop.
+          // error here is new. The event stays a detection with NaN Fisher
+          // errors; log why, or stop.
           if(has_vbm_event_error(Event))
             {
               if(Paramfile.exit_on_vbm_error)
                 return fatal_vbm_event_error(idx, Event);
               if(logfile_ptr.is_open())
                 {
-                  logfile_ptr << "VBM error in detection cuts: " << Event.vbm_error_message << endl;
+                  logfile_ptr << "Event " << idx << ": VBM error in Fisher derivatives; event kept, Fisher errors set to NaN: " << Event.vbm_error_message << endl;
                   logfile_ptr << "Timeout category: " << VBMTimeoutError::CategoryName(timeout_category_from_code(Event.vbm_error_category)) << endl;
                   if(!Event.vbm_error_source.empty())
                     logfile_ptr << "Timeout source: " << Event.vbm_error_source << endl;
