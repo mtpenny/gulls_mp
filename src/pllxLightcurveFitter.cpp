@@ -225,6 +225,8 @@ int lightcurveFitter(struct filekeywords* Paramfile, struct obsfilekeywords Worl
       Event->PSPL[obsgroup].piEE =        gsl_vector_get (s->x, 4);
     }
   Event->PSPL[obsgroup].chisq =     (have_fval ? s->fval : GSL_NAN) - fsblChi2;
+  //no chi^2 to judge detection by: flag it so the event is discarded and logged
+  if(!have_fval) Event->deterror = (status ? status : GSL_FAILURE);
   for(int i=0;i<MAX_NUM_OBSERVATORIES;i++) 
     Event->PSPL[obsgroup].chisqvec[i]-=fsblChi2obs[i];
 
@@ -283,7 +285,7 @@ double my_f(const gsl_vector *v, void *params)
       for(grpidx=0;grpidx<int(EventL->obsgroups[obsgroup].size());grpidx++)
 	{
 	  obsidx=EventL->obsgroups[obsgroup][grpidx];
-	  if(piEN!=EventL->pllx[obsidx].piEN || piEN!=EventL->pllx[obsidx].piEN || tE!=EventL->pllx[obsidx].tE_r)
+	  if(piEN!=EventL->pllx[obsidx].piEN || piEE!=EventL->pllx[obsidx].piEE || tE!=EventL->pllx[obsidx].tE_r)
 	    {
 	      //cout << "provide_observables " << obsgroup << " " << grpidx << " " << obsidx << " " << endl;
 	      //EventL->PSPL[obsgroup].pllx[obsidx].provide_observables_NE(piEN, piEE, tE);
