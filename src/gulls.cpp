@@ -454,6 +454,7 @@ int main(int argc, char *argv[]){                   /* BEGIN MAIN */
   if(Paramfile.verbosity) {printf("about to start - for each galaxy model event\n");
     fflush(stdout);}
 
+  bool out_header_written = false;
   /* For every Galaxy model event */
   for(idx=0; idx<int(Planets.data.size()); idx++)
     {
@@ -563,7 +564,6 @@ int main(int argc, char *argv[]){                   /* BEGIN MAIN */
         }
 
       //Write out the events parameters and data to the appropriate file
-      if(idx==0) writeHeader(&Paramfile, &Event, &Sources, &Lenses, &Planets, outfile_ptr);
       if(Event.lcerror || Event.deterror)
 	      {
 	        if(Event.lcerror)
@@ -575,6 +575,15 @@ int main(int argc, char *argv[]){                   /* BEGIN MAIN */
 	      }
       else //otherwise
 	      {
+	         // Write the .out header from the first event that goes into the
+	         // .out. A discarded event never ran detection, so its header would
+	         // lack the detection-stage columns (e.g. the Fisher errors) and
+	         // every later row would be misaligned.
+	         if(!out_header_written)
+	           {
+	             writeHeader(&Paramfile, &Event, &Sources, &Lenses, &Planets, outfile_ptr);
+	             out_header_written = true;
+	           }
 	         writeEventParams(&Paramfile, World, &Event, &Sources, &Lenses, &Planets, outfile_ptr);
 	      }
       clock_gettime(CLOCK_REALTIME,&tend);
@@ -583,6 +592,10 @@ int main(int argc, char *argv[]){                   /* BEGIN MAIN */
 	+ double(nsec<0?nsec+1000000000:nsec)*1.0e-9; 
 
     } //end for each event
+
+  // No event reached the .out: still give it a header line, as before.
+  if(!out_header_written && !Planets.data.empty())
+    writeHeader(&Paramfile, &Event, &Sources, &Lenses, &Planets, outfile_ptr);
 
   if (fclose(infile_ptr) == -1)
     {
