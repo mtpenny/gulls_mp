@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [Unreleased]
+
+### Fixed
+- **The single-lens fit no longer depends on uninitialised memory, so χ² and detections are reproducible.** The finite-source fitter (`lightcurveFitter_FS`, used by every executable when |u0| < 10ρ) wrote its ρ step into the t_E slot and never set the ρ slot, so the ρ step was whatever bytes were on the heap. The t_E step is now |t_E|/100 again (as in the point-source fitter) and the ρ step is |ρ|/100, so finite-source fit results change for every event that uses it. `ObsGroup_*_chi2`, `best_single_lens_fit` and the detection flag then changed between runs of the same seed, for example when only the output directory name changed. In a 121-event `gulls_general` run, 18 events changed, some between detected and not detected. Both fitters also ignored a failed `gsl_multimin_fminimizer_set` (a non-finite starting χ², e.g. from NaN data), then iterated on an uninitialised simplex and reported an uninitialised χ²; they now skip the fit and report χ² as NaN.
+
+### Added
+- ctest `output_reproducibility_*` for `gulls_std.x`, `gulls_croin.x`, `gulls_general.x` and `gullsFish.x`: one event is run twice with the same seed in differently named output directories, and every output file must be byte-identical.
+
 ## [3.1.0] - 2026-01-25
 
 ### Added

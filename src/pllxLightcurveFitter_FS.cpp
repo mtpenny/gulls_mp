@@ -150,16 +150,25 @@ int lightcurveFitter_FS(struct filekeywords* Paramfile, struct obsfilekeywords W
   gsl_vector_set (ss,0, abs(gsl_vector_get(x,0))/100.0);
   gsl_vector_set (ss,1, t0step);
   gsl_vector_set (ss,2, abs(gsl_vector_get(x,2))/100.0);
-  gsl_vector_set (ss,2, abs(gsl_vector_get(x,3))/100.0);
+  gsl_vector_set (ss,3, abs(gsl_vector_get(x,3))/100.0);
    
   /* Initialize method and iterate */
   minex_func.f = &my_f_FS;
   minex_func.params = (void *)Event;
   
   s = gsl_multimin_fminimizer_alloc (T, minex_func.n);
-  gsl_multimin_fminimizer_set (s, &minex_func, x, ss);
+  status = gsl_multimin_fminimizer_set (s, &minex_func, x, ss);
 
-  do
+  //set() fails without building the simplex or setting s->fval if the
+  //starting chi^2 is non-finite, so only iterate after a good set(), and
+  //only read s->fval once an iteration has succeeded
+  bool have_fval = false;
+  if (status)
+    printf("Problem with gsl_multimin_fminimizer_set. status = %d\n",status);
+  else
+    status = GSL_CONTINUE;
+
+  while (status == GSL_CONTINUE && iter < 1000)
     {
       iter++;
       status = gsl_multimin_fminimizer_iterate(s);
@@ -169,6 +178,7 @@ int lightcurveFitter_FS(struct filekeywords* Paramfile, struct obsfilekeywords W
 	  printf("Problem with gsl_multimin_fminimizer_iterate. status = %d\n",status); 
 	  break;
 	}
+      have_fval = true;
      
       size = gsl_multimin_fminimizer_size (s);
       status = gsl_multimin_test_size (size, 1e-3);
@@ -199,7 +209,6 @@ int lightcurveFitter_FS(struct filekeywords* Paramfile, struct obsfilekeywords W
 	    }
 	}
     }
-  while (status == GSL_CONTINUE && iter < 1000);
        
   gsl_vector_free(x);
   gsl_vector_free(ss);
@@ -212,7 +221,7 @@ int lightcurveFitter_FS(struct filekeywords* Paramfile, struct obsfilekeywords W
       Event->FSPL[obsgroup].piEN = gsl_vector_get (s->x, 4);
       Event->FSPL[obsgroup].piEE = gsl_vector_get (s->x, 5);
     }
-  Event->FSPL[obsgroup].chisq = s->fval - fsblChi2;
+  Event->FSPL[obsgroup].chisq = (have_fval ? s->fval : GSL_NAN) - fsblChi2;
   for(int i=0;i<MAX_NUM_OBSERVATORIES;i++) 
     Event->FSPL[obsgroup].chisqvec[i]-=fsblChi2obs[i];
 
