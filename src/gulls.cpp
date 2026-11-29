@@ -3,6 +3,7 @@
 #include "gulls.h"
 #include<iostream>
 #include<fstream>
+#include<sstream>
 #include<ctime>
 #include<exception>
 #include<sys/timeb.h>
@@ -98,6 +99,39 @@ static VBMTimeoutError::TimeoutCategory timeout_category_from_code(int category_
 
 static bool has_vbm_event_error(const struct event& event) {
   return !event.vbm_error_message.empty();
+}
+
+// Log the epochs where VBM failed in the Fisher derivatives and what
+// VBM_FISHER_ERROR_MODE did with them, so the analysis can apply its own cut.
+static void log_fisher_vbm_errors(int event_idx, const struct event& Event, int mode) {
+  if(!logfile_ptr.is_open()) return;
+  int nfailed = 0, ndropped = 0;
+  ostringstream epochs;
+  epochs.precision(10);
+  for(int i=0; i<int(Event.fisher_fail_mask.size()); i++)
+    {
+      if(!Event.fisher_fail_mask[i]) continue;
+      nfailed++;
+      const bool dropped = Event.fisher_epoch_dropped[i];
+      if(dropped) ndropped++;
+      const char* action = (mode == 2 || mode == 3) ? (dropped ? "dropped" : "filled") : "failed";
+      epochs << " " << i << ":" << Event.epoch[i] << ":" << action;
+    }
+  const char* outcome =
+    mode == 0 ? "event discarded" :
+    mode == 1 ? "event kept, Fisher errors set to NaN" :
+    mode == 2 ? "failed epochs dropped from the Fisher sum" :
+                "failed epochs filled from neighbours where allowed, otherwise dropped";
+  logfile_ptr << "Event " << event_idx << ": VBM error in Fisher derivatives at " << nfailed
+              << " of " << Event.nepochs << " epochs (VBM_FISHER_ERROR_MODE=" << mode << ": "
+              << outcome << "; " << ndropped << " dropped, "
+              << ((mode == 3) ? nfailed - ndropped : 0) << " filled)" << endl;
+  logfile_ptr << "First VBM error: " << Event.vbm_error_message << endl;
+  logfile_ptr << "Timeout category: " << VBMTimeoutError::CategoryName(timeout_category_from_code(Event.vbm_error_category)) << endl;
+  if(!Event.vbm_error_source.empty())
+    logfile_ptr << "Timeout source: " << Event.vbm_error_source << endl;
+  logfile_ptr << "Fisher failed epochs (index:time:action):" << epochs.str() << endl;
+  logfile_ptr.flush();
 }
 
 // EXIT_ON_VBM_ERROR=1: report the event's VBM error and return the exit code.
@@ -495,20 +529,13 @@ int main(int argc, char *argv[]){                   /* BEGIN MAIN */
 
           // gullsFish calls VBM again in detectionCuts (Fisher derivatives).
           // detectionCuts only runs when the lightcurve succeeded, so any VBM
-          // error here is new. The event stays a detection with NaN Fisher
-          // errors; log why, or stop.
+          // error here is new. EXIT_ON_VBM_ERROR=1 stops the run; otherwise
+          // log what VBM_FISHER_ERROR_MODE did with the failed epochs.
           if(has_vbm_event_error(Event))
             {
               if(Paramfile.exit_on_vbm_error)
                 return fatal_vbm_event_error(idx, Event);
-              if(logfile_ptr.is_open())
-                {
-                  logfile_ptr << "Event " << idx << ": VBM error in Fisher derivatives; event kept, Fisher errors set to NaN: " << Event.vbm_error_message << endl;
-                  logfile_ptr << "Timeout category: " << VBMTimeoutError::CategoryName(timeout_category_from_code(Event.vbm_error_category)) << endl;
-                  if(!Event.vbm_error_source.empty())
-                    logfile_ptr << "Timeout source: " << Event.vbm_error_source << endl;
-                  logfile_ptr.flush();
-                }
+              log_fisher_vbm_errors(idx, Event, Paramfile.vbm_fisher_error_mode);
             }
 
           clock_gettime(CLOCK_REALTIME,&tstart);

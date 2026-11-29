@@ -29,41 +29,62 @@ struct DerivContext {
     filekeywords* Paramfile;
     event* Event;
     obsfilekeywords* World;
+    bool failed = false;  // set when a VBM call in this evaluation recorded an error
 };
 
-// Record a VBM error (timeout or failed calculation) raised while computing the
-// Fisher derivatives. Only detected events reach the Fisher step, so the event
-// is kept as a detection: the caller writes NaN for its Fisher errors and
-// derivatives rather than discarding it, which would turn a detection into a
-// non-detection. lcerror, detected and outputthis are left untouched. Only the
-// first error per event is kept.
+// Record a VBM error (timeout or failed calculation) raised by one Fisher
+// derivative call. Each top-level VBM call clears LastError, so this must run
+// right after every call. The first error's message is kept for the log; the
+// caller records which epoch and parameter failed. What happens to the event
+// is decided after all derivatives are computed (VBM_FISHER_ERROR_MODE).
 static bool record_vbm_error(event* Event, filekeywords* Paramfile)
 {
   VBMicrolensing* vbm = Event->vbm;
   if (!vbm->HasLastError())
     return false;
 
+  const VBMicrolensing::LastError& err = vbm->GetLastError();
   if (Event->vbm_error_message.empty())
     {
-      const VBMicrolensing::LastError& err = vbm->GetLastError();
       Event->vbm_error_category = static_cast<int>(err.category);
       Event->vbm_error_source = err.where;
       Event->vbm_error_message = err.message;
-      if (Paramfile->verbosity >= 1)
-        {
-          cout << "VBM error in BinaryMag2 (fisher): " << err.message << endl;
-          cout << "Timeout category: " << VBMTimeoutError::CategoryName(err.category) << endl;
-          if (!err.where.empty()) cout << "Timeout source: " << err.where << endl;
-        }
     }
+  if (Paramfile->verbosity >= 2)
+    cout << "VBM error in BinaryMag2 (fisher): " << err.message << endl;
   vbm->ClearLastError();
   return true;
 }
 
-// Mark every derivative as not computed.
-static void fill_dF_nan(event* Event)
+// Average up to three computed same-observer neighbours on each side into
+// column `col` at every epoch flagged in `fill`. Entries with no usable
+// neighbour are left unchanged.
+static void interpolate_from_neighbours(event* Event, int col, const vector<bool>& fill)
 {
-  std::fill(Event->dF.begin(), Event->dF.end(), std::numeric_limits<double>::quiet_NaN());
+  const int n = Event->nepochs;
+  for (int idx = 0; idx < n; ++idx)
+    {
+      if (!fill[idx]) continue;
+      double interp = 0.0;
+      int count = 0;
+      for (int offset = 1; offset <= 3; ++offset)
+	for (int j = -1; j <= 1; j += 2)
+	  {
+	    int neighbor = idx + j * offset;
+	    if (neighbor >= 0 && neighbor < n &&
+		Event->obsidx[neighbor] == Event->obsidx[idx])
+	      {
+		double val = Event->dF[col * n + neighbor];
+		if (!std::isnan(val))
+		  {
+		    interp += val;
+		    ++count;
+		  }
+	      }
+	  }
+      if (count > 0)
+	Event->dF[col * n + idx] = interp / count;
+    }
 }
 
 // GSL derivative wrapper using context struct
@@ -157,7 +178,10 @@ static double deriv_wrapper(double x, void* p)
 
   double amp=Event->vbm->BinaryMag2(s, q, xsi, ysi, rs);
   if (record_vbm_error(Event, Paramfile))
-    return std::numeric_limits<double>::quiet_NaN();
+    {
+      ctx->failed = true;
+      return std::numeric_limits<double>::quiet_NaN();
+    }
 
   // Flux-only evaluations use param=-1 and do not need per-call debug output.
   if (param >= 0)
@@ -201,6 +225,16 @@ void fisherMatrix(filekeywords* Paramfile, event* Event,
 
   Event->dF.clear();
   Event->dF.resize(Ntotparams * Event->nepochs, 0.0);
+  // Bit p is set when parameter p's derivative failed at that epoch; the
+  // flux-model evaluation (Fbase/fs columns) uses kFluxFailBit.
+  const int kFluxFailBit = 1 << 30;
+  Event->fisher_fail_mask.assign(Event->nepochs, 0);
+  Event->fisher_epoch_dropped.assign(Event->nepochs, false);
+  const int mode = Paramfile->vbm_fisher_error_mode;
+  // Interpolation is never applied within 0.2 tE of t0 (existing rule).
+  auto near_peak = [&](int idx) {
+    return fabs(Event->epoch[idx] - Event->t0) < 0.2 * Event->tE_r;
+  };
 
   for (int param = 0; param < Nparams; ++param)
     {
@@ -216,48 +250,34 @@ void fisherMatrix(filekeywords* Paramfile, event* Event,
       for (int idx = 0; idx < Event->nepochs; ++idx)
 	{
 	  ctx.idx = idx;
+	  ctx.failed = false;
 	  double result = 0.0, abserr = 0.0;
 	  gsl_deriv_central(&F, 0.0, step[param], &result, &abserr);
-	  if (!Event->vbm_error_message.empty()) { fill_dF_nan(Event); return; }  // VBM error: no usable derivatives
 	  int obsidx = Event->obsidx[idx];
 	  double fs = Event->fs[obsidx];
+	  int index = param * Event->nepochs + idx;
+	  if (ctx.failed)
+	    {
+	      // VBM failed for this epoch: keep going so every failure is
+	      // counted. Only mode 3 may fill it from neighbours.
+	      Event->fisher_fail_mask[idx] |= (1 << param);
+	      Event->dF[index] = std::numeric_limits<double>::quiet_NaN();
+	      suppressDerivative[idx] = (mode == 3) && !near_peak(idx);
+	      continue;
+	    }
 	  double snr = fabs(result) / (abserr + 1e-12);
 	  bool suppress = std::isnan(result) || std::isnan(abserr) ||
 	    ((param == 6) ? (snr < 1.0) : (snr < 3.0));
-	  int index = param * Event->nepochs + idx;
 	  // Preserve the existing signal-to-noise and anomaly-window decision; defer
 	  // replacement until every epoch has its raw derivative.
-	  suppressDerivative[idx] = suppress &&
-	    fabs(Event->epoch[idx] - Event->t0) >= 0.2 * Event->tE_r;
+	  suppressDerivative[idx] = suppress && !near_peak(idx);
 	  Event->dF[index] = result * fs;
 	} //end for idx
 
       // Fill every epoch before interpolation so future neighbours are real values.
       // Keep neighbours on the same observer: adjacent array entries can cross
       // observer boundaries, where parallax tracks and sampling differ.
-      for (int idx = 0; idx < Event->nepochs; ++idx)
-	{
-	  if (!suppressDerivative[idx]) continue;
-	  double interp = 0.0;
-	  int count = 0;
-	  for (int offset = 1; offset <= 3; ++offset)
-	    for (int j = -1; j <= 1; j += 2)
-	      {
-		int neighbor = idx + j * offset;
-		if (neighbor >= 0 && neighbor < Event->nepochs &&
-		    Event->obsidx[neighbor] == Event->obsidx[idx])
-		  {
-		    double val = Event->dF[param * Event->nepochs + neighbor];
-		    if (!std::isnan(val))
-		      {
-			interp += val;
-			++count;
-		      }
-		  }
-	      }
-	  if (count > 0)
-	    Event->dF[param * Event->nepochs + idx] = interp / count;
-	}
+      interpolate_from_neighbours(Event, param, suppressDerivative);
 
       if (Paramfile->pllxMultiplyer && (param == 7 || param == 8 || param == 1))
 	{
@@ -276,7 +296,7 @@ void fisherMatrix(filekeywords* Paramfile, event* Event,
   if (Paramfile->verbosity>0)
     cout << "Computing flux derivatives" << endl;
       
-
+  vector<bool> fluxFailed(Event->nepochs, false);
   for (int idx = 0; idx < Event->nepochs; ++idx)
     {
       int obsidx = Event->obsidx[idx];
@@ -285,9 +305,57 @@ void fisherMatrix(filekeywords* Paramfile, event* Event,
       // Fisher flux terms use its fixed projected lens geometry. Event->Atrue
       // may instead contain the general generator's live orbital motion.
       const double amp = deriv_wrapper(0.0, &ctx);
-      if (!Event->vbm_error_message.empty()) { fill_dF_nan(Event); return; }  // VBM error: no usable derivatives
+      if (ctx.failed)
+	{
+	  Event->fisher_fail_mask[idx] |= kFluxFailBit;
+	  fluxFailed[idx] = true;
+	}
       Event->dF[base] = 1.0 + Event->fs[obsidx] * (amp - 1.0);
       Event->dF[base + Event->nepochs] = amp - 1.0;
+    }
+
+  int nfailed = 0;
+  for (int idx = 0; idx < Event->nepochs; ++idx)
+    if (Event->fisher_fail_mask[idx]) ++nfailed;
+
+  if (nfailed > 0)
+    {
+      if (mode == 3)
+	{
+	  // Fill failed flux terms the same way, column by column per observer.
+	  vector<bool> fill(Event->nepochs, false);
+	  for (int idx = 0; idx < Event->nepochs; ++idx)
+	    fill[idx] = fluxFailed[idx] && !near_peak(idx);
+	  for (int obs = 0; obs < Paramfile->numobservatories; ++obs)
+	    {
+	      interpolate_from_neighbours(Event, Nparams + 2 * obs, fill);
+	      interpolate_from_neighbours(Event, Nparams + 2 * obs + 1, fill);
+	    }
+	}
+
+      if (mode == 2 || mode == 3)
+	{
+	  // Drop every failed epoch that still has a missing derivative (all of
+	  // them in mode 2; in mode 3, those near the peak or with no usable
+	  // neighbour). A dropped epoch is left out of the Fisher sum, so all of
+	  // its derivatives are NaN in the .lc.
+	  for (int idx = 0; idx < Event->nepochs; ++idx)
+	    {
+	      if (!Event->fisher_fail_mask[idx]) continue;
+	      bool missing = (mode == 2);
+	      for (int col = 0; col < Ntotparams && !missing; ++col)
+		missing = std::isnan(Event->dF[col * Event->nepochs + idx]);
+	      if (!missing) continue;
+	      Event->fisher_epoch_dropped[idx] = true;
+	      for (int col = 0; col < Ntotparams; ++col)
+		Event->dF[col * Event->nepochs + idx] = std::numeric_limits<double>::quiet_NaN();
+	    }
+	}
+      else
+	{
+	  // Modes 0 and 1: no usable derivatives for this event.
+	  std::fill(Event->dF.begin(), Event->dF.end(), std::numeric_limits<double>::quiet_NaN());
+	}
     }
 
   if (Paramfile->verbosity>0)
@@ -295,3 +363,29 @@ void fisherMatrix(filekeywords* Paramfile, event* Event,
 
 }
 
+bool fisherVbmErrorNoMatrix(filekeywords* Paramfile, event* Event,
+                            int* nfailed, int* ndropped)
+{
+  *nfailed = 0;
+  *ndropped = 0;
+  for (int idx = 0; idx < int(Event->fisher_fail_mask.size()); ++idx)
+    {
+      if (Event->fisher_fail_mask[idx]) ++*nfailed;
+      if (Event->fisher_epoch_dropped[idx]) ++*ndropped;
+    }
+  const int mode = Paramfile->vbm_fisher_error_mode;
+  if (*nfailed == 0 || mode == 2 || mode == 3)
+    return false;  // modes 2 and 3 go on without the dropped epochs
+
+  if (mode == 0)
+    {
+      // Discard the event like a lightcurve VBM error.
+      Event->lcerror = (Event->vbm_error_category ==
+                        static_cast<int>(VBMTimeoutError::TimeoutCategory::Unknown))
+        ? LCGEN_VBM_ERR : LCGEN_TIMEOUT_ERR;
+      Event->detected = 0;
+      Event->deterror = 0;
+      Event->outputthis = 0;
+    }
+  return true;
+}

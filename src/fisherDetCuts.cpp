@@ -133,6 +133,11 @@ void detectionCuts(struct filekeywords* Paramfile, struct event *Event, struct o
 	}
     }
 
+  // Per-event count of epochs where VBM failed in the Fisher derivatives, and
+  // how many of those were left out of the Fisher sum (VBM_FISHER_ERROR_MODE).
+  Event->dataheader.push_back("FisherFailedEpochs");
+  Event->dataheader.push_back("FisherDroppedEpochs");
+
   if(!Event->detected)
     {
 
@@ -146,6 +151,8 @@ void detectionCuts(struct filekeywords* Paramfile, struct event *Event, struct o
 	      Event->data.push_back(9999);
 	    }
 	}
+      Event->data.push_back(0);
+      Event->data.push_back(0);
     }
   else
     {
@@ -162,12 +169,12 @@ void detectionCuts(struct filekeywords* Paramfile, struct event *Event, struct o
 	  Event->pllx[obsidx].compute_tushifts();
 	}
 
-      // fisherMatrix stops at the first VBM error, records it in
-      // vbm_error_message and sets every derivative to NaN. detectionCuts only
-      // runs after a successful lightcurve, so the message was empty before.
-      // Keep the detection and write NaN Fisher errors; gulls logs the reason.
-      if(!Event->vbm_error_message.empty())
+      // Apply VBM_FISHER_ERROR_MODE to any VBM failures in the derivatives.
+      int nfailed = 0, ndropped = 0;
+      if(fisherVbmErrorNoMatrix(Paramfile, Event, &nfailed, &ndropped))
 	{
+	  // Modes 0 and 1 after a failure: NaN Fisher errors (mode 0 has also
+	  // flagged the event for discard; gulls logs it in the .log).
 	  for(obsgroup=0; obsgroup<int(Event->obsgroups.size()); obsgroup++)
 	    {
 	      int nobs = int(Event->obsgroups[obsgroup].size());
@@ -175,8 +182,12 @@ void detectionCuts(struct filekeywords* Paramfile, struct event *Event, struct o
 	      for(int i=0;i<nparams;i++)
 		Event->data.push_back(std::numeric_limits<double>::quiet_NaN());
 	    }
+	  Event->data.push_back(nfailed);
+	  Event->data.push_back(ndropped);
 	  return;
 	}
+      // Modes 2 and 3 carry on: epochs flagged in fisher_epoch_dropped are
+      // left out of the Fisher sum below.
 
       
 
@@ -227,7 +238,8 @@ void detectionCuts(struct filekeywords* Paramfile, struct event *Event, struct o
 	      obsidx=Event->obsgroups[obsgroup][grpidx];
 	      int startidx = Event->nepochsvec[obsidx];
 	      int endidx = Event->nepochsvec[obsidx+1];
-	      nepochs += (endidx - startidx);
+	      for(int idx=startidx; idx<endidx; idx++)
+		if(!Event->fisher_epoch_dropped[idx]) nepochs++;
 	    } //for grpidx
 	  
 	  if(Paramfile->verbosity>1) cout << "\nFisher matrix, group " << obsgroup << endl;
@@ -253,6 +265,7 @@ void detectionCuts(struct filekeywords* Paramfile, struct event *Event, struct o
 		  
 		  for (int idx=startidx;idx<endidx;idx++)
 		    {
+		      if(Event->fisher_epoch_dropped[idx]) continue;
 		      dF.push_back(Event->dF[idx + allshift]);
 		      if(param==0) err.push_back(Event->Aerr[idx + allshift]);
 		    }
@@ -289,5 +302,7 @@ void detectionCuts(struct filekeywords* Paramfile, struct event *Event, struct o
 	  gsl_matrix_free(cij);
 			   
 	}
+      Event->data.push_back(nfailed);
+      Event->data.push_back(ndropped);
     }
 }
