@@ -70,6 +70,7 @@ void readParamfile(string v_file, struct filekeywords *Paramfile){
     {"VBM_TIMEOUT_ASTROMETRY","0.0"},
     {"VBM_TIMEOUT_CHECK_INTERVAL","0"},
     {"EXIT_ON_VBM_ERROR","0"},
+    {"VBM_FISHER_ERROR_MODE","1"},
     {"ALLOW_RANDOM_STUB","0"},
     {"MULTIPLE_SOURCES","0"},
     {"MULTIPLE_LENSES","0"},
@@ -250,6 +251,13 @@ void readParamfile(string v_file, struct filekeywords *Paramfile){
   Paramfile->vbm_timeout_astrometry = stod(pfile["VBM_TIMEOUT_ASTROMETRY"]);
   Paramfile->vbm_timeout_check_interval = stoi(pfile["VBM_TIMEOUT_CHECK_INTERVAL"]);
   Paramfile->exit_on_vbm_error = stoi(pfile["EXIT_ON_VBM_ERROR"]);
+  Paramfile->vbm_fisher_error_mode = stoi(pfile["VBM_FISHER_ERROR_MODE"]);
+  if(Paramfile->vbm_fisher_error_mode < 0 || Paramfile->vbm_fisher_error_mode > 3)
+    {
+      cerr << "VBM_FISHER_ERROR_MODE must be 0, 1, 2 or 3 (got "
+           << Paramfile->vbm_fisher_error_mode << ")" << endl;
+      exit(1);
+    }
   Paramfile->allow_random_stub = stoi(pfile["ALLOW_RANDOM_STUB"]);
   Paramfile->multiple_sources = stoi(pfile["MULTIPLE_SOURCES"]);
   Paramfile->multiple_lenses = stoi(pfile["MULTIPLE_LENSES"]);

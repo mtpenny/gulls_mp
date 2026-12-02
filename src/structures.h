@@ -182,6 +182,7 @@ struct filekeywords{
   double vbm_timeout_astrometry;
   int vbm_timeout_check_interval;
   int exit_on_vbm_error;
+  int vbm_fisher_error_mode; // VBM_FISHER_ERROR_MODE: 0 discard, 1 NaN errors, 2 drop epochs, 3 interpolate
   int allow_random_stub;
   
   string pathdir;
@@ -395,6 +396,8 @@ struct event{
   vector<bool> nosat;      /*Is point unsaturated? */
   vector<double> backmag;
   vector<double> dF;
+  vector<int> fisher_fail_mask;      // per epoch: bit p = parameter p's derivative failed in VBM; bit 30 = flux terms
+  vector<bool> fisher_epoch_dropped; // per epoch: left out of the Fisher sum after a VBM failure
   vector<double> dF_debug;
   vector<double> dF_diff;
   vector<double> xs; //source position
