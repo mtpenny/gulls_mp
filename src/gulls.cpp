@@ -3,6 +3,7 @@
 #include "gulls.h"
 #include<iostream>
 #include<fstream>
+#include<sstream>
 #include<ctime>
 #include<exception>
 #include<sys/timeb.h>
@@ -98,6 +99,65 @@ static VBMTimeoutError::TimeoutCategory timeout_category_from_code(int category_
 
 static bool has_vbm_event_error(const struct event& event) {
   return !event.vbm_error_message.empty();
+}
+
+// Log the epochs where VBM failed in the Fisher derivatives and what
+// VBM_FISHER_ERROR_MODE did with them, so the analysis can apply its own cut.
+static void log_fisher_vbm_errors(int event_idx, const struct event& Event, int mode) {
+  if(!logfile_ptr.is_open()) return;
+  int nfailed = 0, ndropped = 0;
+  ostringstream epochs;
+  epochs.precision(10);
+  for(int i=0; i<int(Event.fisher_fail_mask.size()); i++)
+    {
+      if(!Event.fisher_fail_mask[i]) continue;
+      nfailed++;
+      const bool dropped = Event.fisher_epoch_dropped[i];
+      if(dropped) ndropped++;
+      const char* action = (mode == 2 || mode == 3) ? (dropped ? "dropped" : "filled") : "failed";
+      epochs << " " << i << ":" << Event.epoch[i] << ":" << action;
+    }
+  const char* outcome =
+    mode == 0 ? "event discarded" :
+    mode == 1 ? "event kept, Fisher errors set to NaN" :
+    mode == 2 ? "failed epochs dropped from the Fisher sum" :
+                "failed epochs filled from neighbours where allowed, otherwise dropped";
+  logfile_ptr << "Event " << event_idx << ": VBM error in Fisher derivatives at " << nfailed
+              << " of " << Event.nepochs << " epochs (VBM_FISHER_ERROR_MODE=" << mode << ": "
+              << outcome << "; " << ndropped << " dropped, "
+              << ((mode == 3) ? nfailed - ndropped : 0) << " filled)" << endl;
+  logfile_ptr << "First VBM error: " << Event.vbm_error_message << endl;
+  logfile_ptr << "Timeout category: " << VBMTimeoutError::CategoryName(timeout_category_from_code(Event.vbm_error_category)) << endl;
+  if(!Event.vbm_error_source.empty())
+    logfile_ptr << "Timeout source: " << Event.vbm_error_source << endl;
+  logfile_ptr << "Fisher failed epochs (index:time:action):" << epochs.str() << endl;
+  logfile_ptr.flush();
+}
+
+// EXIT_ON_VBM_ERROR=1: report the event's VBM error and return the exit code.
+static int fatal_vbm_event_error(int event_idx, const struct event& Event) {
+  const VBMTimeoutError::TimeoutCategory timeout_category =
+    timeout_category_from_code(Event.vbm_error_category);
+  const int exit_code = timeout_exit_code(timeout_category);
+  cerr << "FATAL: Event " << event_idx << " encountered VBM error and EXIT_ON_VBM_ERROR=1" << endl;
+  cerr << "VBM error message: " << Event.vbm_error_message << endl;
+  cerr << "Timeout category: " << VBMTimeoutError::CategoryName(timeout_category) << endl;
+  if(!Event.vbm_error_source.empty())
+    {
+      cerr << "Timeout source: " << Event.vbm_error_source << endl;
+    }
+  if(logfile_ptr.is_open())
+    {
+      logfile_ptr << "FATAL: Event " << event_idx << " encountered VBM error and EXIT_ON_VBM_ERROR=1" << endl;
+      logfile_ptr << "VBM error message: " << Event.vbm_error_message << endl;
+      logfile_ptr << "Timeout category: " << VBMTimeoutError::CategoryName(timeout_category) << endl;
+      if(!Event.vbm_error_source.empty())
+        {
+          logfile_ptr << "Timeout source: " << Event.vbm_error_source << endl;
+        }
+      logfile_ptr.flush();
+    }
+  return exit_code;
 }
 
 int main(int argc, char *argv[]){                   /* BEGIN MAIN */
@@ -394,6 +454,7 @@ int main(int argc, char *argv[]){                   /* BEGIN MAIN */
   if(Paramfile.verbosity) {printf("about to start - for each galaxy model event\n");
     fflush(stdout);}
 
+  bool out_header_written = false;
   /* For every Galaxy model event */
   for(idx=0; idx<int(Planets.data.size()); idx++)
     {
@@ -440,30 +501,7 @@ int main(int argc, char *argv[]){                   /* BEGIN MAIN */
       if(Paramfile.verbosity) {printf("lightcurve generated\n"); fflush(stdout);}
 
       if(Paramfile.exit_on_vbm_error && has_vbm_event_error(Event))
-        {
-          const VBMTimeoutError::TimeoutCategory timeout_category =
-            timeout_category_from_code(Event.vbm_error_category);
-          const int exit_code = timeout_exit_code(timeout_category);
-          cerr << "FATAL: Event " << idx << " encountered VBM error and EXIT_ON_VBM_ERROR=1" << endl;
-          cerr << "VBM error message: " << Event.vbm_error_message << endl;
-          cerr << "Timeout category: " << VBMTimeoutError::CategoryName(timeout_category) << endl;
-          if(!Event.vbm_error_source.empty())
-            {
-              cerr << "Timeout source: " << Event.vbm_error_source << endl;
-            }
-          if(logfile_ptr.is_open())
-            {
-              logfile_ptr << "FATAL: Event " << idx << " encountered VBM error and EXIT_ON_VBM_ERROR=1" << endl;
-              logfile_ptr << "VBM error message: " << Event.vbm_error_message << endl;
-              logfile_ptr << "Timeout category: " << VBMTimeoutError::CategoryName(timeout_category) << endl;
-              if(!Event.vbm_error_source.empty())
-                {
-                  logfile_ptr << "Timeout source: " << Event.vbm_error_source << endl;
-                }
-              logfile_ptr.flush();
-            }
-          return exit_code;
-        }
+        return fatal_vbm_event_error(idx, Event);
 
       // Any non-zero lcerror means downstream photometry/output should not run.
       // These stages assume valid magnification vectors.
@@ -490,6 +528,17 @@ int main(int argc, char *argv[]){                   /* BEGIN MAIN */
             + double(nsec<0?nsec+1000000000:nsec)*1.0e-9; 
           if(Paramfile.verbosity) {printf("detection criteria applied\n"); fflush(stdout);}
 
+          // gullsFish calls VBM again in detectionCuts (Fisher derivatives).
+          // detectionCuts only runs when the lightcurve succeeded, so any VBM
+          // error here is new. EXIT_ON_VBM_ERROR=1 stops the run; otherwise
+          // log what VBM_FISHER_ERROR_MODE did with the failed epochs.
+          if(has_vbm_event_error(Event))
+            {
+              if(Paramfile.exit_on_vbm_error)
+                return fatal_vbm_event_error(idx, Event);
+              log_fisher_vbm_errors(idx, Event, Paramfile.vbm_fisher_error_mode);
+            }
+
           clock_gettime(CLOCK_REALTIME,&tstart);
         
           //Output the lightcurve if desired
@@ -515,7 +564,6 @@ int main(int argc, char *argv[]){                   /* BEGIN MAIN */
         }
 
       //Write out the events parameters and data to the appropriate file
-      if(idx==0) writeHeader(&Paramfile, &Event, &Sources, &Lenses, &Planets, outfile_ptr);
       if(Event.lcerror || Event.deterror)
 	      {
 	        if(Event.lcerror)
@@ -527,6 +575,15 @@ int main(int argc, char *argv[]){                   /* BEGIN MAIN */
 	      }
       else //otherwise
 	      {
+	         // Write the .out header from the first event that goes into the
+	         // .out. A discarded event never ran detection, so its header would
+	         // lack the detection-stage columns (e.g. the Fisher errors) and
+	         // every later row would be misaligned.
+	         if(!out_header_written)
+	           {
+	             writeHeader(&Paramfile, &Event, &Sources, &Lenses, &Planets, outfile_ptr);
+	             out_header_written = true;
+	           }
 	         writeEventParams(&Paramfile, World, &Event, &Sources, &Lenses, &Planets, outfile_ptr);
 	      }
       clock_gettime(CLOCK_REALTIME,&tend);
@@ -535,6 +592,10 @@ int main(int argc, char *argv[]){                   /* BEGIN MAIN */
 	+ double(nsec<0?nsec+1000000000:nsec)*1.0e-9; 
 
     } //end for each event
+
+  // No event reached the .out: still give it a header line, as before.
+  if(!out_header_written && !Planets.data.empty())
+    writeHeader(&Paramfile, &Event, &Sources, &Lenses, &Planets, outfile_ptr);
 
   if (fclose(infile_ptr) == -1)
     {
