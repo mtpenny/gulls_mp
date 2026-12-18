@@ -1088,6 +1088,8 @@ void setupOrbit(struct obsfilekeywords World[], struct filekeywords *Paramfile)
       
       if(ocode.find_first_of(findstr)==string::npos)
 	{
+
+	  if(Paramfile->verbosity>0) cout << "Orbit code (" << ocode << ") recognized" << endl;
 	  
 	  orbitcode = stoi(World[obsidx].orbitcode);
 	  //The code is a code number not a filename

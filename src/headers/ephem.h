@@ -105,6 +105,7 @@ class orbitalElements
     {
       //default to earth-moon barycenter
       earthmoonbary();
+      interpolated=false;
     };
 
   //if you don't care about the long term
@@ -118,7 +119,7 @@ class orbitalElements
       w0=w; dw=0;
       O0=O; dO=0;
       b=0; c=0; s=0; f=0;
-
+      interpolated=false;
       //storerad();
     };
 
@@ -133,7 +134,7 @@ class orbitalElements
       w0=elements[4]; dw=derivatives[4];
       O0=elements[5]; dO=derivatives[5];
       b=bb; c=cc; s=ss; f=ff;
-
+      interpolated=false;
       //storerad();
     };
 
@@ -153,7 +154,7 @@ class orbitalElements
       w0=w00; dw=wd;
       O0=O00; dO=Od;
       b=bb; c=cc; s=ss; f=ff;
-
+      interpolated=false;
       //storerad();
     };
 
