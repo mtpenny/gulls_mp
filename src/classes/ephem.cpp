@@ -6,11 +6,13 @@
 
 #include <gsl/gsl_errno.h>
 #include <gsl/gsl_spline.h>
+#include <gsl/gsl_math.h>
 
 #include "ephem.h"
 #include "constants.h"
 #include "integerPowers.h"
 #include "coords.h"
+#include "split.h"
 
 using namespace std;
 
@@ -28,10 +30,11 @@ void orbitalElements::blank()
   //storerad();
 }
 
-void orbitalElements::interpolated(string filename)
+void orbitalElements::interpolated_orbit(string filename)
 {
   string line;
   vector<double> data;
+  vector<string> sdata;
 
   bool horizons_fmt=false;
   interpolated=true;
@@ -39,7 +42,19 @@ void orbitalElements::interpolated(string filename)
   string ignore = 
     string("ABCDFGHIJKLMNOPQRSTUVWXYZabcdfghijklmnopqrstuvwxyz*:;=()[]{}#");
 
-  
+  vector<double> bjdmj2000, xecl_input, yecl_input, zecl_input; //holder for orbital data for interpolation
+
+  double invert=1.0;
+
+  //Look for subtractive perturbations
+  cout << filename << endl;
+  if(filename.back()=='-')
+    {
+      invert=-1.0;
+      filename.pop_back();
+    }
+  cout << filename << endl;
+    
   ifstream infile(filename.c_str());
   if(!infile)
     {
@@ -53,45 +68,81 @@ void orbitalElements::interpolated(string filename)
 
       if(line.compare(string("$$SOE"))==0)
 	{
+	  cout << "Detected JPL horizons format" << endl;
 	  horizons_fmt=true;
 	}
 
-      if(line.find_first_of(ignore)==line.npos)
+      if(horizons_fmt)
 	{
-	  if(horizons_fmt)
+	  if(line.compare(string("$$EOE"))==0)
 	    {
-	      split(line,data,',');
-
-	      if(data.size()>=5)
-		{
-		  bjd.push_back(data[0]);
-		  xecl.push_back(data[2]);
-		  yecl.push_back(data[3]);
-		  zecl.push_back(data[4]);
-		}
-
+	      cout << "End of JPL horizons ephemeris" << endl;
+	      break;
 	    }
-	  else
-	    {
+	  
+	  split(line,sdata,",");
 
+	  //cout << sdata.size() << " " << line << endl;
+
+	  if(sdata.size()>=5)
+	    {
+	      bjdmj2000.push_back(stod(sdata[0])-J2000);
+	      xecl_input.push_back(invert*stod(sdata[2]));
+	      yecl_input.push_back(invert*stod(sdata[3]));
+	      zecl_input.push_back(invert*stod(sdata[4]));
+	    }
+
+	}
+      else
+	{
+	  if(line.find_first_of(ignore)==line.npos)
+	    {
+	      //cout << "here" << endl;
 	      split(line,data);
 
 	      if(data.size()>=4)
 		{
-		  bjd.push_back(data[0]);
-		  xecl.push_back(data[1]);
-		  yecl.push_back(data[2]);
-		  zecl.push_back(data[3]);
+		  //cout << "here2" << endl;
+		  bjdmj2000.push_back(data[0]-J2000);
+		  xecl_input.push_back(invert*data[1]);
+		  yecl_input.push_back(invert*data[2]);
+		  zecl_input.push_back(invert*data[3]);
 		}
 	    }
 	} //end if horizons_fmt else
-    }
+    } //end while
+
+  cout << "Read in " << bjdmj2000.size() << " orbit points between " << bjdmj2000.front()+J2000 << " (" << bjdmj2000.front() << ") and " << bjdmj2000.back()+J2000 << " (" << bjdmj2000.back() << ")." << endl;
 
   //Spin up the interpolator
 
+  if(interp_initialized.size()==1)
+    {
+      gsl_spline_free(xspline);
+      gsl_spline_free(yspline);
+      gsl_spline_free(zspline);
+      gsl_interp_accel_free(xacc);
+      gsl_interp_accel_free(yacc);
+      gsl_interp_accel_free(zacc);
+      interp_initialized.clear();
+    }
   
+  xacc = gsl_interp_accel_alloc();
+  yacc = gsl_interp_accel_alloc();
+  zacc = gsl_interp_accel_alloc();
+  xspline = gsl_spline_alloc(gsl_interp_cspline, bjdmj2000.size());
+  yspline = gsl_spline_alloc(gsl_interp_cspline, bjdmj2000.size());
+  zspline = gsl_spline_alloc(gsl_interp_cspline, bjdmj2000.size());
+  interp_initialized.resize(1);
 
+  interp_tmin = bjdmj2000.front();
+  interp_tmax = bjdmj2000.back();
   
+  gsl_spline_init(xspline,bjdmj2000.data(),xecl_input.data(),bjdmj2000.size());
+  gsl_spline_init(yspline,bjdmj2000.data(),yecl_input.data(),bjdmj2000.size());
+  gsl_spline_init(zspline,bjdmj2000.data(),zecl_input.data(),bjdmj2000.size());
+
+  //cout << gsl_spline_eval(xspline,0.5*(bjdmj2000.front()+bjdmj2000.back()),xacc) << " " << gsl_spline_eval(yspline,0.5*(bjdmj2000.front()+bjdmj2000.back()),yacc) << " " << gsl_spline_eval(zspline,0.5*(bjdmj2000.front()+bjdmj2000.back()),zacc) << endl;
 }
 
 void orbitalElements::earthmoonbary()
@@ -254,14 +305,17 @@ void orbitalElements::jwst(double phase)
 void orbitalElements::settime(double jd)
 {
   t = jd;
-  T = (t-epoch)/365.25; //time past epoch in years (note different definition to explanatory supplement. Parameters adjusted accordingly
+  if(!interpolated)
+    {
+      T = (t-epoch)/365.25; //time past epoch in years (note different definition to explanatory supplement. Parameters adjusted accordingly
 
-  a = a0 + T*da;
-  e = e0 + T*de;
-  I = I0 + T*dI;
-  L = L0 + T*dL;
-  w = w0 + T*dw;
-  O = O0 + T*dO;
+      a = a0 + T*da;
+      e = e0 + T*de;
+      I = I0 + T*dI;
+      L = L0 + T*dL;
+      w = w0 + T*dw;
+      O = O0 + T*dO;
+    }
 };
 
 
@@ -338,10 +392,24 @@ void orbitalElements::compute()
     }
   else
     {
-      heliocoords_interp();
-      eclcoords();
+      interpolate_coordinates();
       eqcoords();
     }
+}
+
+void orbitalElements::interpolate_coordinates()
+{
+  double tmj2000=t-J2000;
+  //cout << "evaluate t=" << t << " " << tmj2000 << " bounds: (" << interp_tmin << "-" << interp_tmax << ")" << endl;
+  if(tmj2000<interp_tmin || tmj2000>interp_tmax)
+    {
+      cout << "Error: Attempted to evaluate orbit outside of its defined time range (t=" << t << " (" << tmj2000 << ") tmin=" << interp_tmin << " tmax=" << interp_tmax << endl;
+      exit(1);
+    }
+  xecl = gsl_spline_eval(xspline,tmj2000,xacc);
+  yecl = gsl_spline_eval(yspline,tmj2000,yacc);
+  zecl = gsl_spline_eval(zspline,tmj2000,zacc);
+  
 }
 
 void orbitalElements::perturb(double t, vector<orbitalElements*> perturbers)

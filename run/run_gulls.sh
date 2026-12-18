@@ -43,7 +43,7 @@ cat $fieldlist | while read f; do
     if [ $(grep "^$f " $srcdir/$srclist | wc -l) -eq 1 ] && [ $(grep "^$f " $lensdir/$lenslist | wc -l) -eq 1 ] && [ $(grep "^$f " $sfdir/$sflist | wc -l) -eq 5 ]; then
 	echo $f $l $b
 	echo $gullsbin/$executable -i $paramfile -s $subrun -f $f
-	$VALGRIND $gullsbin/$executable -i $paramfile -s $subrun -f $f > $finaldir/$runname/${runname}_${subrun}_${f}.gullsstdout -d -d 2>&1
+	$VALGRIND $gullsbin/$executable -i $paramfile -s $subrun -f $f > $finaldir/$runname/${runname}_${subrun}_${f}.gullsstdout 2>&1
 	mv $outputdir/$runname/${runname}_${subrun}_${f}.log $outputdir/$runname/${runname}_${subrun}_${f}.log.tmp
 	tail -n1000 $outputdir/$runname/${runname}_${subrun}_${f}.log.tmp > $outputdir/$runname/${runname}_${subrun}_${f}.log
 	rm $outputdir/$runname/${runname}_${subrun}_${f}.log.tmp

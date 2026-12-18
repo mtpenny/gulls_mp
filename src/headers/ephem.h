@@ -9,6 +9,9 @@
 #include<vector>
 #include<cmath>
 
+#include <gsl/gsl_errno.h>
+#include <gsl/gsl_spline.h>
+
 #include "constants.h"
 
 using namespace std;
@@ -41,9 +44,9 @@ class orbitalElements
   double M; //mean anomaly
   double E; //eccentric anomaly
 
-  vector<double> bjd, xecl, yecl, zecl; //holder for orbital data for interpolation
-
-  void interpolated(string filename);
+  double interp_tmin, interp_tmax;
+  gsl_interp_accel *xacc, *yacc, *zacc;
+  gsl_spline *xspline,  *yspline, *zspline;
   
   void storerad()
   {
@@ -91,7 +94,8 @@ class orbitalElements
   static constexpr double sinanep=-1.0;
   static constexpr double cosanep=0.0;
   static constexpr double ranep=4.71238898038469; //1.5*pi
- 
+
+  vector<int> interp_initialized; //used for tracking if interpolation has been initialized
   double xh, yh, zh; //heliocentric coordinates in the plane of orbit
   double xecl, yecl, zecl; //coordinates in the J2000 ecliptic plane
   double xeq, yeq, zeq; //coordinates in J2000 equatorial plane (ICRF)
@@ -196,7 +200,20 @@ class orbitalElements
   void lissajousz(double phase=0);
 
   //destuctor
-  ~orbitalElements(){};
+  ~orbitalElements()
+  {
+    if(interp_initialized.size()==1)
+      {
+	cout << "Clearing splines in destructor" << endl;
+	gsl_spline_free(xspline);
+	gsl_spline_free(yspline);
+	gsl_spline_free(zspline);
+	gsl_interp_accel_free(xacc);
+	gsl_interp_accel_free(yacc);
+	gsl_interp_accel_free(zacc);
+	interp_initialized.clear();
+      }
+  };
 
   //functions
 
@@ -233,6 +250,11 @@ class orbitalElements
     (*jxyz)[2] = zeq;    
   };
 
+  //Construct an interpolator from a tabulated orbit in a file
+  void interpolated_orbit(string filename);
+  //Calculate the interpolated positions at the current time
+  void interpolate_coordinates();
+  
   //Compute this orbit and perturb it with other orbits
   void perturb(double t, vector<orbitalElements*> perturbers);
   

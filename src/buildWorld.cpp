@@ -1163,7 +1163,9 @@ void setupOrbit(struct obsfilekeywords World[], struct filekeywords *Paramfile)
 	}
       else
 	{
-	  //A filename has been passed - assume elements are in two-line form
+	  //A filename has been passed - assume elements are in two-line form or a interpolatable timeseries of positions
+
+	  int interpolatable=-1;
 
 	  string tmpf1=string(World[obsidx].orbitcode);
 	  string tmpfname=string(Paramfile->obsdir) + tmpf1.substr(tmpf1.find_first_of(string("./abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")));
@@ -1175,13 +1177,16 @@ void setupOrbit(struct obsfilekeywords World[], struct filekeywords *Paramfile)
 	      exit(1);
 	    }
 
+	  vector<string> orbitfname;
+
 	  while(!infile.eof())
-	    {
+	    { 
 	      getline(infile,line);
+	      
 	      if(line.find_first_of(ignore)==line.npos)
 		{
 		  split(line,data);
-
+		  
 		  if(data.size()==6)
 		    {
 		      if(elread==0)
@@ -1195,13 +1200,30 @@ void setupOrbit(struct obsfilekeywords World[], struct filekeywords *Paramfile)
 			  World[obsidx].orbit.push_back(dummy);
 			  elread=0;
 			} //end if elread
-		    }
+		    } //end if data.size()==6
 		  else
 		    {
 		      cerr << "Warning: Ignoring the following line in an orbital elements file (" << World[obsidx].orbitcode << "). Make sure there are two lines per orbit, the first with six elements, the second with their time derivatives.\nIgnoring: " << line << endl;
 		    } //end if data.size=6
 		} //end if ignore
+	      else
+		{
+		  //The line isn't purely numbers, its probably an interpolatable ephemeris filename. Try loading it into orbital elements
+		  if(line.find_first_of(string("#"))==line.npos)
+		    {
+		      orbitfname.push_back(string(Paramfile->obsdir) + line);
+		    } //end if comment
+		} //end else if ignore
 	    } //end while infile
+
+	  if(orbitfname.size()>0)
+	    {
+	      World[obsidx].orbit.resize(orbitfname.size());
+	      for(int ofi=0; ofi<orbitfname.size(); ofi++)
+		{
+		  World[obsidx].orbit[ofi].interpolated_orbit(orbitfname[ofi]);
+		}
+	    }
 
 	  if(elread)
 	    {
