@@ -934,13 +934,20 @@ void setupParallax(struct filekeywords* Paramfile, struct obsfilekeywords World[
 
       if(Paramfile->verbosity>3) Event->pllx[obsidx].debug=1;		  
       Event->pllx[obsidx].reset();
-	  
+
+      if(Paramfile->verbosity>0) cout << obsidx << " " << "set_lb" << endl; 
       Event->pllx[obsidx].set_lb(Event->l, Event->b);
+
+      if(Paramfile->verbosity>0) cout << obsidx << " " << "setup_reference_frame" << endl; 
       Event->pllx[obsidx].setup_reference_frame(Paramfile->simulation_zerotime+tref,&World[0].orbit);
+
+      if(Paramfile->verbosity>0) cout << obsidx << " " << "set_orbit" << endl; 
       Event->pllx[obsidx].set_orbit(&World[obsidx].orbit);
       //Event->pllx[obsidx].set_pm_lb(Lenses->data[ln][MUL]-Sources->data[sn][MUL],Lenses->data[ln][MUB]-Sources->data[sn][MUB]);
       //Event->pllx[obsidx].set_piE(Event->piE);
       //Event->pllx[obsidx].set_tE_h(Event->tE_h);
+
+      if(Paramfile->verbosity>0) cout << obsidx << " " << "provide_murel_h_lb" << endl; 
       Event->pllx[obsidx].provide_murel_h_lb(Lenses->data[ln][Lenses->MUL]-Sources->data[sn][Sources->MUL],
 					     Lenses->data[ln][Lenses->MUB]-Sources->data[sn][Sources->MUB],
 					     Event->piE, Event->thE);

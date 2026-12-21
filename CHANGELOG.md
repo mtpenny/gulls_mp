@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unversioned] - 2026-12-18
+
+### Added
+- Added capability to read in tabulated ephemerides in either JPL Horizons format or t,x,y,z format (latter not tested). To use, in place of an orbit code for an observatory give a filename which is a list of ephemeris files to read. A filename with '-' appended as the last character (not part of the actual filename) indicates an inverted relative ephemeris. E.g., to add an Earth satellite, the first file should be the ephemeris of earth, then the second should be the ephemeris of the center of the Earth as seen from the satellite (with a '-' appended to the listed filename).
+- Added columns to lightcurve output for the projected positions of observers as seen by the microlensing event
+
+### Changed
+- Renamed parallax_shift_x, ..y, ..z columns to barycentric_x_au, ..y, ..z in lightcurve output
+
 
 ## [Unreleased]
 

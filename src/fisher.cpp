@@ -183,9 +183,10 @@ static double deriv_wrapper(double x, void* p)
       return std::numeric_limits<double>::quiet_NaN();
     }
 
-  // Flux-only evaluations use param=-1 and do not need per-call debug output.
-  if (param >= 0)
+
+  if(Paramfile->verbosity>=3 && param >= 0) 
     cout << Event->id << " " << param << " " << x << " " << xl1 << " " << yl1 << " " << xs0 << " " << ys0 << " " << xsi << " " << ysi << " " << rot << " " << alpha << " " << a1 << " " << t0 << " " << tE << " " << u0 << " " << s << " " << q << " " << rs << " " << piEN << " " << piEE << " " << amp << endl;
+
 
   return amp;
 }
