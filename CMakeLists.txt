@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.20)
 
 project(gulls LANGUAGES CXX Fortran)
 
+include(CTest)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -221,6 +223,22 @@ add_general_executable(gullsFish.x
   "${CLASSES_DIR}/fisherinversion.cpp"
 )
 
+if(BUILD_TESTING)
+  add_executable(gulls_fisher_audit_test
+    "${SRC_DIR}/testing/fisher_audit.cpp"
+    "${SRC_DIR}/omLightcurveGenerator.cpp"
+  )
+  target_link_libraries(gulls_fisher_audit_test PRIVATE gulls_core_new)
+  add_test(NAME fisher_audit COMMAND gulls_fisher_audit_test)
+
+  # Keep traversal-order coverage independently runnable from the broader audit.
+  add_executable(gulls_fisher_epoch_order_test
+    "${SRC_DIR}/testing/fisher_epoch_order.cpp"
+  )
+  target_link_libraries(gulls_fisher_epoch_order_test PRIVATE gulls_core_new)
+  add_test(NAME fisher_epoch_order COMMAND gulls_fisher_epoch_order_test)
+endif()
+
 
 
 # PSF generation utility (standalone, minimal dependencies)
@@ -277,3 +295,51 @@ target_link_libraries(generateMoffatPSF
   PRIVATE
     gulls_core
 )
+
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(test_galactic_coords
+    "${SRC_DIR}/testing/test_galactic_coords.cpp"
+    "${SRC_DIR}/astroFns.cpp"
+    "${CLASSES_DIR}/coords.cpp"
+    "${CLASSES_DIR}/parallax.cpp"
+    "${CLASSES_DIR}/ephem.cpp"
+  )
+  target_include_directories(test_galactic_coords PRIVATE "${SRC_DIR}" "${HEADERS_DIR}" "${CLASSES_DIR}")
+  target_link_libraries(test_galactic_coords PRIVATE GSL::gsl GSL::gslcblas)
+  add_test(NAME galactic_coordinate_conventions COMMAND test_galactic_coords)
+
+  # Each event simulator runs one event twice, with the same seed, in output
+  # directories with different names; every output file must match byte for byte.
+  set(OUTPUT_REPRO_SCRIPT "${SRC_DIR}/testing/output_reproducibility.cmake")
+  add_test(NAME output_reproducibility_psf
+    COMMAND ${CMAKE_COMMAND} -DPSF_GENERATOR=$<TARGET_FILE:generateMoffatPSF>
+      -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -P ${OUTPUT_REPRO_SCRIPT})
+  set_tests_properties(output_reproducibility_psf PROPERTIES FIXTURES_SETUP smoke_psf)
+
+  # <executable> <parameter file> <overrides>. The std event needs a small U0MAX
+  # to reach the finite-source fit; croin's u0 ignores U0MAX, so it uses a planet
+  # whose event does.
+  set(OUTPUT_REPRO_CASES
+    "gulls_std.x|smoke_std.prm|U0MAX=0.01"
+    "gulls_croin.x|smoke_croin.prm|PLANET_ROOT=reproducibility_croin.planets."
+    "gulls_general.x|smoke_general.prm|PLANET_ROOT=reproducibility_general.planets."
+    "gullsFish.x|smoke_fish.prm|PLANET_ROOT=reproducibility_general.planets."
+  )
+  foreach(repro_case IN LISTS OUTPUT_REPRO_CASES)
+    string(REPLACE "|" ";" repro_case "${repro_case}")
+    list(GET repro_case 0 repro_exe)
+    list(GET repro_case 1 repro_prm)
+    list(GET repro_case 2 repro_overrides)
+    add_test(NAME output_reproducibility_${repro_exe}
+      COMMAND ${CMAKE_COMMAND}
+        -DEXE=$<TARGET_FILE:${repro_exe}>
+        -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DPRM=smoke_test/parameterfiles/${repro_prm}
+        "-DOVERRIDES=${repro_overrides}"
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/output_reproducibility/${repro_exe}
+        -P ${OUTPUT_REPRO_SCRIPT})
+    set_tests_properties(output_reproducibility_${repro_exe} PROPERTIES
+      FIXTURES_REQUIRED smoke_psf TIMEOUT 600)
+  endforeach()
+endif()

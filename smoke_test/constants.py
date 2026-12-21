@@ -21,11 +21,17 @@ CASES: Tuple[CaseDef, ...] = (
     ("croin-binary", "gulls_croin.x", "smoke_croin_binary.prm"),
     ("croin-heavy", "gulls_croin.x", "smoke_croin_heavy.prm"),
     ("fish-single", "gullsFish.x", "smoke_fish.prm"),
+    # Exercise the supported fixed Fisher geometry with a deterministic planet array.
+    ("fish-static-orbit", "gullsFish.x", "smoke_fish_static_orbit.prm"),
     ("fish-binary", "gullsFish.x", "smoke_fish_binary.prm"),
     ("fish-heavy", "gullsFish.x", "smoke_fish_heavy.prm"),
     ("general-single", "gulls_general.x", "smoke_general.prm"),
     ("general-1s1l", "gulls_general.x", "smoke_1s1l.prm"),
     ("general-binary", "gulls_general.x", "smoke_general_binary.prm"),
+    # Single lens over two years, so the BAGLE joint fit (--bagle-joint-fit-sanity)
+    # can constrain parallax and proper motion. Use with --cases general-bagle.
+    # Ten events only: each two-year light curve is ~26 MB.
+    ("general-bagle", "gulls_general.x", "smoke_bagle.prm"),
     # Houston catalog tests - different seeds to test for serendipitous success
     ("std-houston-seed1", "gulls_std.x", "smoke_std_houston_seed1.prm"),
     ("std-houston-seed2", "gulls_std.x", "smoke_std_houston_seed2.prm"),

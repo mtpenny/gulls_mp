@@ -285,6 +285,23 @@ LC_TIMEOUT
 - **Default**: 60.0
 - **Description**: Timeout for lightcurve generation (seconds).
 
+EXIT_ON_VBM_ERROR
+~~~~~~~~~~~~~~~~~
+- **Type**: int
+- **Default**: 0
+- **Description**: Stop the run at the first VBM error (timeout or failed calculation), in the lightcurve or in the gullsFish Fisher derivatives (1), or log the event and carry on (0). Takes precedence over ``VBM_FISHER_ERROR_MODE``.
+
+VBM_FISHER_ERROR_MODE
+~~~~~~~~~~~~~~~~~~~~~
+- **Type**: int
+- **Default**: 1
+- **Description**: gullsFish only. What to do when VBM fails (times out or cannot compute) while computing the Fisher derivatives of a detected event. The derivative loop always continues past a failed epoch, so every failed epoch is counted in ``FisherFailedEpochs`` and listed in the ``.log``. There is no threshold: each mode does the same thing whatever the number of failed epochs, so apply your own cut on ``FisherFailedEpochs`` if you need one.
+
+  - ``0``: discard the event to the ``.log``, like a lightcurve VBM error. For runs where only clean lightcurves matter, not detection statistics: discarding removes detections.
+  - ``1``: keep the detection; every Fisher error in the ``.out`` and every ``dF_*`` column in the ``.lc`` is NaN.
+  - ``2``: drop each failed epoch from the Fisher sum and compute the errors from the rest.
+  - ``3``: fill each failed derivative from up to three computed neighbouring epochs of the same observatory on each side, using the existing low signal-to-noise interpolation. Within 0.2 tE of t0 (where that code never interpolates), or with no usable neighbour, the epoch is dropped as in mode 2.
+
 Multiplicity
 ------------
 

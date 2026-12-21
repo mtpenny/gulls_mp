@@ -70,13 +70,13 @@ void readParamfile(string v_file, struct filekeywords *Paramfile){
     {"VBM_TIMEOUT_ASTROMETRY","0.0"},
     {"VBM_TIMEOUT_CHECK_INTERVAL","0"},
     {"EXIT_ON_VBM_ERROR","0"},
+    {"VBM_FISHER_ERROR_MODE","1"},
     {"ALLOW_RANDOM_STUB","0"},
     {"MULTIPLE_SOURCES","0"},
     {"MULTIPLE_LENSES","0"},
     {"SKIP_MAGNIFICATION","0"},
     {"ASTROMETRY_ON","0"},
     {"ASTROMETRIC_SYS_FLOOR","0.0"},
-    {"ASTROMETRY_ERROR_FLOOR_MAS","0.0"},
     {"NUM_LENS_MAX","3"},
     {"SOURCE_ORBITAL_MOTION","1"},
     {"LENS_ORBITAL_MOTION","1"}
@@ -251,18 +251,19 @@ void readParamfile(string v_file, struct filekeywords *Paramfile){
   Paramfile->vbm_timeout_astrometry = stod(pfile["VBM_TIMEOUT_ASTROMETRY"]);
   Paramfile->vbm_timeout_check_interval = stoi(pfile["VBM_TIMEOUT_CHECK_INTERVAL"]);
   Paramfile->exit_on_vbm_error = stoi(pfile["EXIT_ON_VBM_ERROR"]);
+  Paramfile->vbm_fisher_error_mode = stoi(pfile["VBM_FISHER_ERROR_MODE"]);
+  if(Paramfile->vbm_fisher_error_mode < 0 || Paramfile->vbm_fisher_error_mode > 3)
+    {
+      cerr << "VBM_FISHER_ERROR_MODE must be 0, 1, 2 or 3 (got "
+           << Paramfile->vbm_fisher_error_mode << ")" << endl;
+      exit(1);
+    }
   Paramfile->allow_random_stub = stoi(pfile["ALLOW_RANDOM_STUB"]);
   Paramfile->multiple_sources = stoi(pfile["MULTIPLE_SOURCES"]);
   Paramfile->multiple_lenses = stoi(pfile["MULTIPLE_LENSES"]);
   Paramfile->skip_magnification = stoi(pfile["SKIP_MAGNIFICATION"]);
   Paramfile->astrometry_on = stoi(pfile["ASTROMETRY_ON"]);
   Paramfile->astrometry_error_floor_mas = stod(pfile["ASTROMETRIC_SYS_FLOOR"]);
-  if(pfile.find("ASTROMETRY_ERROR_FLOOR_MAS") != pfile.end()
-     && pfile["ASTROMETRY_ERROR_FLOOR_MAS"].size() > 0
-     && pfile["ASTROMETRY_ERROR_FLOOR_MAS"] != "0.0")
-    {
-      Paramfile->astrometry_error_floor_mas = stod(pfile["ASTROMETRY_ERROR_FLOOR_MAS"]);
-    }
   Paramfile->num_lens_max = stoi(pfile["NUM_LENS_MAX"]);
   Paramfile->sourceOrbitalMotion = stoi(pfile["SOURCE_ORBITAL_MOTION"]);
   Paramfile->lensOrbitalMotion = stoi(pfile["LENS_ORBITAL_MOTION"]);
