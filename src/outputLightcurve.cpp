@@ -466,8 +466,8 @@ void outputLightcurve(struct event *Event, struct obsfilekeywords World[], struc
     "measured_RA_deg" << " " << "measured_Dec_deg" << " " <<
     "sigma_astrometric_mas" << " " << "measured_RA_error_deg" << " " << "measured_Dec_error_deg" << " " <<
     "fractional_total_source_flux" << " " <<  // fstot/fs1
-    "parallax_shift_t" << " " << "parallax_shift_u" << " " << "BJD" << " " <<
-    "parallax_shift_x" << " " << "parallax_shift_y" << " " << "parallax_shift_z" << " ";
+    "parallax_shift_t" << " " << "parallax_shift_u" << " " << "projected_N_shift_au" << " " << "projected_E_shift_au" << " " << "BJD" << " " <<
+    "barycentric_x_au" << " " << "barycentric_y_au" << " " << "barycentric_z_au" << " ";
   for(int i=0;i<Event->nsrc;i++)
     {
       string srcstr = (i==0?"":to_string(i+1));
@@ -578,6 +578,8 @@ void outputLightcurve(struct event *Event, struct obsfilekeywords World[], struc
       lcfile << safe_get(Event->src_flux_total, i) << " " << flush;
       lcfile << Event->pllx[obsidx].tshift[shiftedidx] << " " << flush;
       lcfile << Event->pllx[obsidx].ushift[shiftedidx] << " " << flush;
+      lcfile << Event->pllx[obsidx].Nshift[shiftedidx] << " " << flush;
+      lcfile << Event->pllx[obsidx].Eshift[shiftedidx] << " " << flush;
       lcfile << Event->pllx[obsidx].epochs[shiftedidx] << " " << flush; 
       lcfile << Event->pllx[obsidx].sslocation[shiftedidx][0] << " " << flush;
       lcfile << Event->pllx[obsidx].sslocation[shiftedidx][1] << " " << flush; 

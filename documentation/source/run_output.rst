@@ -27,6 +27,8 @@ The output file is structured into multiple sections, divided by the pipe symbol
 
 - **Analysis Flags and Chi-square Values**: Indicators for the analysis status, including flat lightcurve flag (flatchi2), chi-square values for different fits (chi2_0, chi2_1, chi2), and the normalization weight (normw).
 
+- **Fisher Errors (gullsFish)**: ``ObsGroup_<n>_<param>_err`` columns hold the Fisher-matrix uncertainty of each parameter for detected events (9999 for non-detections). ``FisherFailedEpochs`` is the number of epochs where VBM failed (timed out or could not compute) in the Fisher derivatives, and ``FisherDroppedEpochs`` is how many of those were left out of the Fisher sum; both are 0 for non-detections. What a failure does to the errors depends on ``VBM_FISHER_ERROR_MODE``; under modes 2 and 3 the errors come from fewer, or partly interpolated, epochs, so cut on these columns if that matters. The ``.log`` lists each failed epoch as ``index:time:action``, and in the ``.lc`` every ``dF_*`` column of a dropped epoch is NaN.
+
 Interpreting the Data
 ---------------------
 

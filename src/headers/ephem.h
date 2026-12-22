@@ -9,6 +9,9 @@
 #include<vector>
 #include<cmath>
 
+#include <gsl/gsl_errno.h>
+#include <gsl/gsl_spline.h>
+
 #include "constants.h"
 
 using namespace std;
@@ -19,6 +22,8 @@ class orbitalElements
 
   //numerical accuracy required for solution of Kepler's equation
   static constexpr double tol = 1.0e-6; //
+
+  bool interpolated; //Whether the ephemeris will be computed from a timeseries file or from orbital elements
 
   //orbital elements and their time derivatives (in per year)
   //present value, value at epoch, rate of change
@@ -39,6 +44,10 @@ class orbitalElements
   double M; //mean anomaly
   double E; //eccentric anomaly
 
+  double interp_tmin, interp_tmax;
+  gsl_interp_accel *xacc, *yacc, *zacc;
+  gsl_spline *xspline,  *yspline, *zspline;
+  
   void storerad()
   {
     I0 *= d2r; dI *= d2r;
@@ -85,7 +94,8 @@ class orbitalElements
   static constexpr double sinanep=-1.0;
   static constexpr double cosanep=0.0;
   static constexpr double ranep=4.71238898038469; //1.5*pi
- 
+
+  vector<int> interp_initialized; //used for tracking if interpolation has been initialized
   double xh, yh, zh; //heliocentric coordinates in the plane of orbit
   double xecl, yecl, zecl; //coordinates in the J2000 ecliptic plane
   double xeq, yeq, zeq; //coordinates in J2000 equatorial plane (ICRF)
@@ -95,6 +105,7 @@ class orbitalElements
     {
       //default to earth-moon barycenter
       earthmoonbary();
+      interpolated=false;
     };
 
   //if you don't care about the long term
@@ -108,7 +119,7 @@ class orbitalElements
       w0=w; dw=0;
       O0=O; dO=0;
       b=0; c=0; s=0; f=0;
-
+      interpolated=false;
       //storerad();
     };
 
@@ -123,7 +134,7 @@ class orbitalElements
       w0=elements[4]; dw=derivatives[4];
       O0=elements[5]; dO=derivatives[5];
       b=bb; c=cc; s=ss; f=ff;
-
+      interpolated=false;
       //storerad();
     };
 
@@ -143,7 +154,7 @@ class orbitalElements
       w0=w00; dw=wd;
       O0=O00; dO=Od;
       b=bb; c=cc; s=ss; f=ff;
-
+      interpolated=false;
       //storerad();
     };
 
@@ -190,7 +201,20 @@ class orbitalElements
   void lissajousz(double phase=0);
 
   //destuctor
-  ~orbitalElements(){};
+  ~orbitalElements()
+  {
+    if(interp_initialized.size()==1)
+      {
+	cout << "Clearing splines in destructor" << endl;
+	gsl_spline_free(xspline);
+	gsl_spline_free(yspline);
+	gsl_spline_free(zspline);
+	gsl_interp_accel_free(xacc);
+	gsl_interp_accel_free(yacc);
+	gsl_interp_accel_free(zacc);
+	interp_initialized.clear();
+      }
+  };
 
   //functions
 
@@ -227,6 +251,11 @@ class orbitalElements
     (*jxyz)[2] = zeq;    
   };
 
+  //Construct an interpolator from a tabulated orbit in a file
+  void interpolated_orbit(string filename);
+  //Calculate the interpolated positions at the current time
+  void interpolate_coordinates();
+  
   //Compute this orbit and perturb it with other orbits
   void perturb(double t, vector<orbitalElements*> perturbers);
   

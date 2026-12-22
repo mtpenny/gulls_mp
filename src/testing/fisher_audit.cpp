@@ -16,6 +16,11 @@
 // This audit checks binary coordinate transforms, the general generator's
 // CoM translation, and the fixed geometry used for Fisher flux terms.
 static bool suppressFirstDerivative = false;
+// Epochs whose parameter derivatives run with a tiny VBM timeout, so VBM
+// raises a real timeout there (the same trick as a tiny
+// VBM_TIMEOUT_MAGNIFICATION in a .prm, but at chosen epochs only).
+static std::vector<int> forcedFailEpochs;
+static void setTinyTimeouts(VBMicrolensing& vbm, bool tiny);
 static int auditedCentral(const gsl_function*, double, double, double*, double*);
 
 #define gsl_deriv_central auditedCentral
@@ -25,12 +30,27 @@ static int auditedCentral(const gsl_function*, double, double, double*, double*)
 static int auditedCentral(const gsl_function* function, double x, double step,
                           double* result, double* error)
 {
-  const int status = gsl_deriv_central(function, x, step, result, error);
   const auto* context = static_cast<const DerivContext*>(function->params);
+  const bool force = std::find(forcedFailEpochs.begin(), forcedFailEpochs.end(),
+                               context->idx) != forcedFailEpochs.end();
+  if (force) setTinyTimeouts(*context->Event->vbm, true);
+  const int status = gsl_deriv_central(function, x, step, result, error);
+  if (force) setTinyTimeouts(*context->Event->vbm, false);
   // Keep the valid derivative; raise one reported error estimate to exercise the existing suppression path.
   if (suppressFirstDerivative && context->param == 0 && context->idx == 0)
     *error = 2.0 * std::abs(*result) + 1.0;
   return status;
+}
+
+static void setTinyTimeouts(VBMicrolensing& vbm, bool tiny)
+{
+  VBMicrolensing::TimeoutConfig config;  // all zero: timeouts off
+  if (tiny)
+    {
+      config.root_solver_seconds = config.magnification_seconds = 1e-12;
+      config.check_interval = 1;
+    }
+  vbm.SetTimeouts(config);
 }
 
 namespace {
@@ -83,6 +103,7 @@ struct Fixture
     param.multiple_sources = 0;
     param.multiple_lenses = 0;
     param.lensOrbitalMotion = liveLensOrbit ? 1 : 0;
+    param.vbm_fisher_error_mode = 1;
 
     data.id = 1;
     data.source = data.lens = 0;
@@ -574,6 +595,112 @@ void checkInterpolationUsesComputedEpochs()
   std::cerr << "First-epoch Fisher derivative: old=0, corrected=" << corrected << '\n';
 }
 
+
+// VBM_FISHER_ERROR_MODE: every option, with real VBM timeouts forced at two
+// epochs of the first observer: index 2 (far from the peak) and index 5
+// (within 0.2 tE of t0, where interpolation is not allowed).
+void checkVbmFailureModes()
+{
+  const int nan_check_epochs[] = {2, 5};
+  auto runMode = [](Fixture& fixture, int mode) {
+    fixture.param.vbm_fisher_error_mode = mode;
+    fixture.solver.SetErrorPolicy(VBMicrolensing::ErrorPolicy::ReturnNaN);
+    fixture.data.vbm_error_message.clear();
+    fixture.data.detected = 1;
+    fixture.data.outputthis = 1;
+    fisherMatrix(&fixture.param, &fixture.data, fixture.world,
+                 &fixture.sources, &fixture.lenses);
+  };
+  const int ncols = 9 + 2 * 3;
+
+  Fixture baseline;
+  runMode(baseline, 1);
+  const std::vector<double> base = baseline.data.dF;
+  int nf = -1, nd = -1;
+  require(!fisherVbmErrorNoMatrix(&baseline.param, &baseline.data, &nf, &nd) &&
+          nf == 0 && nd == 0, "no VBM failures without forced timeouts");
+
+  forcedFailEpochs = {2, 5};
+  for (int mode = 0; mode <= 3; ++mode)
+    {
+      Fixture fixture;
+      event& ev = fixture.data;
+      runMode(fixture, mode);
+      const std::string tag = "mode " + std::to_string(mode) + ": ";
+      require(!ev.vbm_error_message.empty(), tag + "VBM error recorded");
+      for (int i = 0; i < ev.nepochs; ++i)
+        require((ev.fisher_fail_mask[i] != 0) == (i == 2 || i == 5),
+                tag + "only the forced epochs are marked failed");
+      for (int i : nan_check_epochs)
+        require(ev.fisher_fail_mask[i] == (1 << 9) - 1,
+                tag + "every parameter recorded as failed, not just the first");
+
+      const bool noMatrix = fisherVbmErrorNoMatrix(&fixture.param, &ev, &nf, &nd);
+      require(nf == 2, tag + "two failed epochs counted");
+      if (mode == 0 || mode == 1)
+        {
+          require(noMatrix, tag + "no usable Fisher matrix");
+          require(nd == 0, tag + "nothing dropped");
+          for (double v : ev.dF)
+            require(std::isnan(v), tag + "every derivative is NaN");
+          if (mode == 0)
+            require(ev.lcerror == LCGEN_TIMEOUT_ERR && ev.detected == 0 &&
+                    ev.outputthis == 0, "mode 0: event flagged for discard");
+          else
+            require(ev.lcerror == 0 && ev.detected == 1 && ev.outputthis == 1,
+                    "mode 1: detection kept");
+          continue;
+        }
+
+      require(!noMatrix && ev.lcerror == 0 && ev.detected == 1,
+              tag + "event kept with a Fisher matrix");
+      // The near-peak epoch is dropped in both modes: all its columns NaN.
+      require(ev.fisher_epoch_dropped[5], tag + "near-peak failed epoch dropped");
+      for (int c = 0; c < ncols; ++c)
+        require(std::isnan(ev.dF[c * ev.nepochs + 5]), tag + "dropped epoch is NaN");
+      // Other observers never use the first observer's epochs: unchanged, to
+      // VBM's run-to-run precision (its solver state after a timeout differs).
+      for (int c = 0; c < ncols; ++c)
+        for (int i = 11; i < ev.nepochs; ++i)
+          require(close(ev.dF[c * ev.nepochs + i], base[c * ev.nepochs + i], 1e-7, 1e-4),
+                  tag + "other observers' derivatives unchanged");
+      if (mode == 2)
+        {
+          require(nd == 2 && ev.fisher_epoch_dropped[2], "mode 2: both failed epochs dropped");
+          for (int c = 0; c < ncols; ++c)
+            require(std::isnan(ev.dF[c * ev.nepochs + 2]), "mode 2: dropped epoch is NaN");
+        }
+      else
+        {
+          require(nd == 1 && !ev.fisher_epoch_dropped[2],
+                  "mode 3: far-from-peak failure filled, not dropped");
+          for (int c = 0; c < 9; ++c)
+            require(std::isfinite(ev.dF[c * ev.nepochs + 2]),
+                    "mode 3: filled derivative is finite");
+          for (int c = 9; c < ncols; ++c)
+            require(close(ev.dF[c * ev.nepochs + 2], base[c * ev.nepochs + 2], 1e-7, 1e-4),
+                    "mode 3: flux terms (which did not fail) unchanged");
+        }
+    }
+  forcedFailEpochs.clear();
+
+  // Every VBM call times out, including the flux-model evaluations: modes 2
+  // and 3 have no neighbours to fill from, so every epoch is dropped.
+  for (int mode = 2; mode <= 3; ++mode)
+    {
+      Fixture fixture;
+      event& ev = fixture.data;
+      setTinyTimeouts(fixture.solver, true);
+      runMode(fixture, mode);
+      setTinyTimeouts(fixture.solver, false);
+      fisherVbmErrorNoMatrix(&fixture.param, &ev, &nf, &nd);
+      require(nf == ev.nepochs && nd == ev.nepochs,
+              "all-fail: every epoch failed and dropped");
+      for (int i = 0; i < ev.nepochs; ++i)
+        require(ev.fisher_fail_mask[i] & (1 << 30), "all-fail: flux failure recorded");
+    }
+}
+
 } // namespace
 
 int main()
@@ -586,6 +713,7 @@ int main()
     checkParallaxStateAndDisabledParallax();
     checkStaticFluxDerivatives();
     checkInterpolationUsesComputedEpochs();
+    checkVbmFailureModes();
   }
   std::cout << "Fisher audit checks passed\n";
   return 0;
