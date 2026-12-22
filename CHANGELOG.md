@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Renamed parallax_shift_x, ..y, ..z columns to barycentric_x_au, ..y, ..z in lightcurve output
 
+### Fixed
+- `smoke_test/astrometry_sanity.py` reads the observer position from `barycentric_x_au`/`y_au`/`z_au` and still accepts `parallax_shift_x`/`y`/`z` from older outputs. `documentation/source/astrometry.rst` documents the renamed columns and the new `projected_N_shift_au` and `projected_E_shift_au`.
+
 
 ## [Unreleased]
 

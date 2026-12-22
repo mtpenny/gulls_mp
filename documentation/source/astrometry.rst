@@ -213,15 +213,27 @@ All columns are per-epoch rows in the ``.lc`` file.
    * - ``parallax_shift_u``
      - theta_E
      - Parallax shift in u (perpendicular to relative motion)
-   * - ``parallax_shift_x``
+   * - ``projected_N_shift_au``
      - AU
-     - Observer ecliptic-x position (3D, from orbital elements)
-   * - ``parallax_shift_y``
+     - Observer offset towards ecliptic North on the sky at the event
+       position, relative to the observer's position and velocity at the
+       parallax reference time ``tref`` (see below)
+   * - ``projected_E_shift_au``
      - AU
-     - Observer ecliptic-y position (3D)
-   * - ``parallax_shift_z``
+     - Same as ``projected_N_shift_au``, towards ecliptic East
+   * - ``barycentric_x_au``
      - AU
-     - Observer ecliptic-z position (3D)
+     - Observer barycentric position, J2000 ecliptic x (3D, from orbital
+       elements or a tabulated ephemeris). Called ``parallax_shift_x`` before
+       mtpenny/gulls_mp#26
+   * - ``barycentric_y_au``
+     - AU
+     - Observer barycentric position, J2000 ecliptic y (3D). Called
+       ``parallax_shift_y`` before mtpenny/gulls_mp#26
+   * - ``barycentric_z_au``
+     - AU
+     - Observer barycentric position, J2000 ecliptic z (3D). Called
+       ``parallax_shift_z`` before mtpenny/gulls_mp#26
    * - ``vbm_astrox1_source{i}_thE``
      - theta_E
      - Raw VBM x1 centroid output for source i
@@ -249,6 +261,21 @@ All columns are per-epoch rows in the ``.lc`` file.
    * - ``lens{i}_y_thE``
      - theta_E
      - Lens i position, ecliptic N (event frame)
+
+``projected_N_shift_au`` and ``projected_E_shift_au`` are the ``Nshift`` and
+``Eshift`` arrays of ``src/classes/parallax.cpp``. For an observer at
+barycentric position ``r(t)``::
+
+    projected_N_shift_au(t) = N_hat . [r(t) - r0(tref) - (t - tref) * v0(tref)]
+    projected_E_shift_au(t) = E_hat . [r(t) - r0(tref) - (t - tref) * v0(tref)]
+
+``N_hat`` and ``E_hat`` are the ecliptic North and East unit vectors on the sky
+at the event position (East is the direction of increasing ecliptic
+longitude). ``r0`` and ``v0`` are the position and velocity of the first
+observatory, so all observatories share one reference frame. A positive value
+means the observer is North (East) of that linear reference motion. These are
+displacements of the observer, not of the star: a star at distance ``D``
+appears displaced by ``-(projected_N_shift_au, projected_E_shift_au) / D``.
 
 
 Lightcurve header metadata
@@ -465,7 +492,8 @@ Astrometry sanity checks
 ``smoke_test/astrometry_sanity.py`` performs structural validation:
 
 - Required column presence and header contract parsing.
-- Observer orbit non-constancy (``parallax_shift_x/y/z``).
+- Observer orbit non-constancy (``barycentric_x_au/y_au/z_au``, or
+  ``parallax_shift_x/y/z`` in outputs before mtpenny/gulls_mp#26).
 - Reference-frame proper motion recovery from finite-differenced source/lens
   positions.
 - Long-baseline heliocentric PM comparison (far-field epochs, with parallax
