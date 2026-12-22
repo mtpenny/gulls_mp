@@ -28,7 +28,7 @@ jobs:
 
       - name: Install build dependencies
         shell: bash -l {0}
-        run: conda install --yes -c conda-forge cmake gsl cfitsio compilers
+        run: conda install --yes -c conda-forge 'cmake>=3.20' gsl cfitsio compilers
 
       - name: Configure
         shell: bash -l {0}

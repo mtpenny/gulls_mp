@@ -5,7 +5,7 @@ dependencies:
   # Pin Python for reproducible CI builds (conda-forge may otherwise select
   # very new versions that are not yet well-supported by all doc tooling).
   - python=3.12.*
-  - cmake
+  - cmake>=3.20
   - gsl
   - cfitsio
   - compilers
