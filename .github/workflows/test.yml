@@ -42,11 +42,12 @@ jobs:
         conda activate gulls
         cmake --build build --parallel
     
+    # Debug builds are unoptimised: smoke_fish needs well over 610 s for its 24 events.
     - name: Run smoke tests (CI subset)
       shell: bash -l {0}
       run: |
         conda activate gulls
-        python3 smoke_test/run_smoke_test.py --ci --exec-timeout 610
+        python3 smoke_test/run_smoke_test.py --ci --exec-timeout ${{ matrix.build_type == 'Debug' && 3000 || 610 }}
     
     - name: Upload test artifacts on failure
       if: failure()
