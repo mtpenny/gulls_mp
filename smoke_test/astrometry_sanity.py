@@ -364,6 +364,22 @@ def _missing_columns(columns: Iterable[str], required: Sequence[str]) -> List[st
     return [name for name in required if name not in colset]
 
 
+# Observer barycentric position (AU, J2000 ecliptic). Gulls outputs before
+# mtpenny/gulls_mp#26 named these columns parallax_shift_x/y/z.
+OBSERVER_POSITION_COLUMNS = (
+    ("barycentric_x_au", "barycentric_y_au", "barycentric_z_au"),
+    ("parallax_shift_x", "parallax_shift_y", "parallax_shift_z"),
+)
+
+
+def _observer_position_columns(columns: Iterable[str]) -> tuple[str, str, str] | None:
+    colset = set(columns)
+    for names in OBSERVER_POSITION_COLUMNS:
+        if all(name in colset for name in names):
+            return names
+    return None
+
+
 def _nan_or_inf_columns(df: pd.DataFrame, cols: Sequence[str]) -> List[str]:
     bad: List[str] = []
     for col in cols:
@@ -438,9 +454,6 @@ def verify_astrometry_sanity(
         "RA_centroid_true_deg",
         "Dec_centroid_true_deg",
         "lens_dist_kpc",
-        "parallax_shift_x",
-        "parallax_shift_y",
-        "parallax_shift_z",
     ]
     lpllx_cols = [
         "RA_centroid_lpllx_deg",
@@ -605,6 +618,15 @@ def verify_astrometry_sanity(
             continue
         summary.checked_epochs += len(df)
 
+        obs_cols = _observer_position_columns(df.columns)
+        if obs_cols is None:
+            record_error(
+                f"{lc_file.name}: missing observer position columns: expected "
+                f"{'/'.join(OBSERVER_POSITION_COLUMNS[0])} (or {'/'.join(OBSERVER_POSITION_COLUMNS[1])} "
+                "in outputs before mtpenny/gulls_mp#26)"
+            )
+            continue
+
         contract = _parse_header_keyvals(lc_file, "#Astrometry_Contract:")
         contract_cols = _parse_header_keyvals(lc_file, "#Astrometry_Columns:")
         has_contract_v2 = bool(contract_cols) and all(
@@ -673,9 +695,7 @@ def verify_astrometry_sanity(
                 ("sky_ra_measured_deg", col_ra_obs),
                 ("sky_dec_measured_deg", col_dec_obs),
                 ("sky_sigma_mas", col_sigma),
-                ("parallax_shift_x", "parallax_shift_x"),
-                ("parallax_shift_y", "parallax_shift_y"),
-                ("parallax_shift_z", "parallax_shift_z"),
+                *((col, col) for col in obs_cols),
             ]
             missing_v2 = [label for label, col in required_v2 if col is None or col not in df.columns]
             if missing_v2:
@@ -806,12 +826,10 @@ def verify_astrometry_sanity(
             else:
                 record_error(f"{lc_file.name}: missing BJD column")
 
-            obs_x = df["parallax_shift_x"].to_numpy(dtype=float, copy=False)
-            obs_y = df["parallax_shift_y"].to_numpy(dtype=float, copy=False)
-            obs_z = df["parallax_shift_z"].to_numpy(dtype=float, copy=False)
+            obs_x, obs_y, obs_z = (df[col].to_numpy(dtype=float, copy=False) for col in obs_cols)
             if np.ptp(obs_x) < 1.0e-8 and np.ptp(obs_y) < 1.0e-8 and np.ptp(obs_z) < 1.0e-8:
                 record_error(
-                    f"{lc_file.name}: observer parallax_shift_(x,y,z) appears constant; expected epoch-dependent observer position"
+                    f"{lc_file.name}: observer position ({', '.join(obs_cols)}) appears constant; expected epoch-dependent observer position"
                 )
 
             summary.warnings.append(
@@ -819,14 +837,15 @@ def verify_astrometry_sanity(
             )
             continue
 
-        missing = _missing_columns(df.columns, required_cols)
+        required_cols_lc = [*required_cols, *obs_cols]
+        missing = _missing_columns(df.columns, required_cols_lc)
         if missing:
             record_error(
                 f"{lc_file.name}: missing required astrometry columns: {', '.join(missing)}"
             )
             continue
 
-        bad_numeric = _nan_or_inf_columns(df, required_cols)
+        bad_numeric = _nan_or_inf_columns(df, required_cols_lc)
         if bad_numeric:
             record_error(
                 f"{lc_file.name}: non-finite values in columns: {', '.join(bad_numeric)}"
@@ -1075,12 +1094,10 @@ def verify_astrometry_sanity(
                     f"(dx={float(dfx):.4f} mas, dy={float(dfy):.4f} mas)"
                 )
 
-        obs_x = df["parallax_shift_x"].to_numpy(dtype=float, copy=False)
-        obs_y = df["parallax_shift_y"].to_numpy(dtype=float, copy=False)
-        obs_z = df["parallax_shift_z"].to_numpy(dtype=float, copy=False)
+        obs_x, obs_y, obs_z = (df[col].to_numpy(dtype=float, copy=False) for col in obs_cols)
         if np.ptp(obs_x) < 1.0e-8 and np.ptp(obs_y) < 1.0e-8 and np.ptp(obs_z) < 1.0e-8:
             record_error(
-                f"{lc_file.name}: observer parallax_shift_(x,y,z) appears constant; expected epoch-dependent observer position"
+                f"{lc_file.name}: observer position ({', '.join(obs_cols)}) appears constant; expected epoch-dependent observer position"
             )
 
         if all(col in df.columns for col in ["source0_x_thE", "source0_y_thE", "lens0_x_thE", "lens0_y_thE"]):
